@@ -58,6 +58,7 @@ private:
   std::string base_frame_;
   double publish_rate_{10.0};
   double max_transform_age_{0.5};
+  double footprint_padding_{0.0};
   std::vector<Collision> collisions_;
   std::unique_ptr<tf2_ros::Buffer> buffer_;
   std::unique_ptr<tf2_ros::TransformListener> listener_;

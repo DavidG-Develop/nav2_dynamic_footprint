@@ -14,5 +14,9 @@ struct Point
 // Returns a counterclockwise hull without a repeated closing point.
 // Rejects non-finite coordinates and degenerate polygons.
 std::vector<Point> convex_hull(std::vector<Point> points);
+
+// Offset a strictly convex counterclockwise polygon outwards in metres.
+// Adjacent offset edges meet at conservative mitered corners. Padding must be finite and >= 0.
+std::vector<Point> pad_convex_polygon(const std::vector<Point> & polygon, double padding);
 }  // namespace nav2_dynamic_footprint
 #endif  // NAV2_DYNAMIC_FOOTPRINT__GEOMETRY_HPP_

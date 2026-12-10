@@ -13,6 +13,8 @@ import launch_testing.asserts
 from lifecycle_msgs.srv import ChangeState
 import pytest
 import rclpy
+from rclpy.parameter import Parameter
+from rclpy.parameter_client import AsyncParameterClient
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
@@ -112,6 +114,7 @@ class TestFootprint(unittest.TestCase):
             return client is not None and client.service_is_ready()
 
         manager_client = node.create_client(Trigger, '/test_manager/is_active')
+        tuning = AsyncParameterClient(node, '/standalone')
         angle = 0.0
 
         def tick():
@@ -171,6 +174,16 @@ class TestFootprint(unittest.TestCase):
             for topic in topics:
                 for actual, expected in zip(bounds(messages[topic]), [-0.5, 0.5, -0.5, 2.0]):
                     self.assertAlmostEqual(actual, expected, places=3)
+            # Runtime padding must reach the real Nav2 costmap without restarting either node.
+            self.assertTrue(wait(lambda: tuning.wait_for_services(timeout_sec=0.0)))
+            for padding in [0.05, 0.0]:
+                future = tuning.set_parameters_atomically([
+                    Parameter('footprint_padding', value=padding)])
+                self.assertTrue(wait(future.done))
+                self.assertTrue(future.result().result.successful)
+                self.assertTrue(wait(lambda: all(
+                    abs(bounds(messages[t])[3] - (2.0 + padding)) < 0.001
+                    for t in ['/costmap/footprint', '/costmap/published_footprint'])))
             # Stop joint updates, drain in-flight samples, then verify publication stops.
             deadline = time.monotonic() + 0.7
             while time.monotonic() < deadline:

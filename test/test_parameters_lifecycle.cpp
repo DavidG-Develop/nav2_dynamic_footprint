@@ -76,6 +76,64 @@ TEST_F(ParametersLifecycle, RejectedAtomicUpdatesHaveNoSideEffects)
     EXPECT_FALSE(node->set_parameters_atomically({parameter}).successful);
   }
   EXPECT_FALSE(node->set_parameters_atomically({rclcpp::Parameter("publish_rate", 20)}).successful);
+  for (const double padding : {-0.1, std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::quiet_NaN()})
+  {
+    EXPECT_FALSE(node->set_parameters_atomically({
+      rclcpp::Parameter("publish_rate", 20.0),
+      rclcpp::Parameter("footprint_padding", padding)}).successful);
+    EXPECT_DOUBLE_EQ(node->get_parameter("publish_rate").as_double(), 10.0);
+    EXPECT_DOUBLE_EQ(node->get_parameter("footprint_padding").as_double(), 0.0);
+  }
+  EXPECT_FALSE(node->set_parameters_atomically({rclcpp::Parameter("footprint_padding",
+      1)}).successful);
+}
+
+TEST_F(ParametersLifecycle, PaddingUpdatesBothMessageTypesWithoutAccumulation)
+{
+  for (const bool stamped : {false, true}) {
+    auto config = options();
+    const std::string topic = stamped ? "/padding_stamped" : "/padding_plain";
+    config.append_parameter_override("footprint_topic", topic);
+    config.append_parameter_override("use_stamped_polygon", stamped);
+    config.append_parameter_override("footprint_padding", 0.05);
+    auto node = std::make_shared<DynamicFootprint>(config);
+    auto observer = std::make_shared<rclcpp::Node>("padding_observer");
+    double max_x = 0.0;
+    const auto receive = [&max_x](const auto & polygon) {
+        max_x = -std::numeric_limits<double>::infinity();
+        for (const auto & p : polygon.points) {
+          max_x = std::max(max_x, static_cast<double>(p.x));
+        }
+      };
+    rclcpp::SubscriptionBase::SharedPtr subscription;
+    if (stamped) {
+      subscription = observer->create_subscription<geometry_msgs::msg::PolygonStamped>(
+        topic, 1, [&](geometry_msgs::msg::PolygonStamped::ConstSharedPtr msg) {
+          receive(msg->polygon);
+        });
+    } else {
+      subscription = observer->create_subscription<geometry_msgs::msg::Polygon>(
+        topic, 1, [&](geometry_msgs::msg::Polygon::ConstSharedPtr msg) {receive(*msg);});
+    }
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    executor.add_node(observer);
+    spin_for(executor, 400ms);
+    EXPECT_NEAR(max_x, 0.55, 1e-6);
+    ASSERT_TRUE(node->set_parameters_atomically({
+      rclcpp::Parameter("footprint_padding", 0.1)}).successful);
+    spin_for(executor, 300ms);
+    EXPECT_NEAR(max_x, 0.6, 1e-6);
+    EXPECT_FALSE(node->set_parameters_atomically({
+      rclcpp::Parameter("footprint_padding", -0.1)}).successful);
+    spin_for(executor, 300ms);
+    EXPECT_NEAR(max_x, 0.6, 1e-6);
+    ASSERT_TRUE(node->set_parameters_atomically({
+      rclcpp::Parameter("footprint_padding", 0.0)}).successful);
+    spin_for(executor, 300ms);
+    EXPECT_NEAR(max_x, 0.5, 1e-6);
+  }
 }
 
 TEST_F(ParametersLifecycle, PublishRateChangesImmediately)
@@ -107,8 +165,12 @@ TEST_F(ParametersLifecycle, LifecycleTransitionsGatePublishingAndReleaseResource
   auto node = std::make_shared<DynamicFootprintLifecycle>(options());
   auto observer = std::make_shared<rclcpp::Node>("lifecycle_observer");
   size_t count = 0;
+  double max_x = 0.0;
   auto subscription = observer->create_subscription<geometry_msgs::msg::Polygon>(
-    "/dynamic_footprint", 10, [&](geometry_msgs::msg::Polygon::ConstSharedPtr) {++count;});
+    "/dynamic_footprint", 10, [&](geometry_msgs::msg::Polygon::ConstSharedPtr msg) {
+      ++count;
+      max_x = msg->points[2].x;
+    });
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node->get_node_base_interface());
   executor.add_node(observer);
@@ -127,6 +189,8 @@ TEST_F(ParametersLifecycle, LifecycleTransitionsGatePublishingAndReleaseResource
   EXPECT_EQ(count, 0u);
   expect_no_publishers();
   for (int cycle = 0; cycle < 2; ++cycle) {
+    ASSERT_TRUE(node->set_parameters_atomically({
+      rclcpp::Parameter("footprint_padding", 0.1 * (cycle + 1))}).successful);
     ASSERT_EQ(node->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     const auto before = count;
     spin_for(executor, 200ms);
@@ -139,6 +203,7 @@ TEST_F(ParametersLifecycle, LifecycleTransitionsGatePublishingAndReleaseResource
     ASSERT_EQ(node->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
     spin_for(executor, 300ms);
     EXPECT_GT(count, before);
+    EXPECT_NEAR(max_x, 0.5 + 0.1 * (cycle + 1), 1e-6);
     ASSERT_EQ(node->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     spin_for(executor, 100ms);  // Drain samples published before the transition.
     const auto stopped = count;

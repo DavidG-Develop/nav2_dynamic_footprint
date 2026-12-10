@@ -47,4 +47,45 @@ std::vector<Point> convex_hull(std::vector<Point> points)
   }
   return hull;
 }
+
+std::vector<Point> pad_convex_polygon(const std::vector<Point> & polygon, double padding)
+{
+  if (!std::isfinite(padding) || padding < 0.0 || polygon.size() < 3) {
+    throw std::invalid_argument("Padding must be finite and nonnegative; polygon needs 3 vertices");
+  }
+  for (const auto & point : polygon) {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y)) {
+      throw std::invalid_argument("Non-finite footprint coordinate");
+    }
+  }
+  std::vector<Point> padded;
+  padded.reserve(polygon.size());
+  for (size_t i = 0; i < polygon.size(); ++i) {
+    const auto & previous = polygon[(i + polygon.size() - 1) % polygon.size()];
+    const auto & point = polygon[i];
+    const auto & next = polygon[(i + 1) % polygon.size()];
+    const double incoming_length = std::hypot(point.x - previous.x, point.y - previous.y);
+    const double outgoing_length = std::hypot(next.x - point.x, next.y - point.y);
+    const Point incoming{
+      (point.x - previous.x) / incoming_length, (point.y - previous.y) / incoming_length};
+    const Point outgoing{
+      (next.x - point.x) / outgoing_length, (next.y - point.y) / outgoing_length};
+    const double turn = incoming.x * outgoing.y - incoming.y * outgoing.x;
+    const double dot = incoming.x * outgoing.x + incoming.y * outgoing.y;
+    if (!std::isfinite(turn) || turn <= 0.0) {
+      throw std::invalid_argument("Padding requires a strictly convex counterclockwise polygon");
+    }
+    // Intersect adjacent outward-offset lines. Avoid cancellation at shallow or sharp turns.
+    const Point offset = dot >= 0.0 ?
+      Point{(incoming.y + outgoing.y) / (1.0 + dot),
+      -(incoming.x + outgoing.x) / (1.0 + dot)} :
+    Point{(incoming.x - outgoing.x) / turn, (incoming.y - outgoing.y) / turn};
+    const Point result{point.x + padding * offset.x, point.y + padding * offset.y};
+    if (!std::isfinite(result.x) || !std::isfinite(result.y)) {
+      throw std::invalid_argument("Padded footprint coordinate overflow");
+    }
+    padded.push_back(result);
+  }
+  return padded;
+}
 }  // namespace nav2_dynamic_footprint

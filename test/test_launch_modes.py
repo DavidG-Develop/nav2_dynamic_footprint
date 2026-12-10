@@ -46,6 +46,7 @@ def generate_test_description():
                 'use_stamped_polygon': str(lifecycle or composed).lower(),
                 'container_name': '/shared_container' if existing else '',
                 'urdf': str(urdf), 'footprint_topic': 'footprint',
+                'footprint_padding': '0.05',
             }.items()))
     return LaunchDescription(actions + [launch_testing.actions.ReadyToTest()]), {
         'temporary': temporary,
@@ -110,8 +111,8 @@ class TestModes(unittest.TestCase):
                     self.assertGreater(msg.header.stamp.sec, 0)
                     msg = msg.polygon
                 self.assertEqual(len(msg.points), 4)
-                self.assertAlmostEqual(max(p.x for p in msg.points), 1.0)
-                self.assertAlmostEqual(max(p.y for p in msg.points), 0.5)
+                self.assertAlmostEqual(max(p.x for p in msg.points), 1.05, places=6)
+                self.assertAlmostEqual(max(p.y for p in msg.points), 0.55, places=6)
             for client in clients.values():
                 transition(client, 4)  # Deactivate.
             deadline = time.monotonic() + 0.2

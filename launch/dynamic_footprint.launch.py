@@ -23,6 +23,7 @@ def start(context):
         'footprint_topic': argument('footprint_topic'),
         'use_sim_time': argument('use_sim_time') == 'true',
         'use_stamped_polygon': argument('use_stamped_polygon') == 'true',
+        'footprint_padding': float(argument('footprint_padding')),
     }]
     if argument('use_composition') == 'false':
         executable = (
@@ -60,5 +61,6 @@ def generate_launch_description():
         DeclareLaunchArgument('robot_description_topic', default_value='robot_description'),
         DeclareLaunchArgument('base_frame', default_value='base_link'),
         DeclareLaunchArgument('footprint_topic', default_value='/dynamic_footprint'),
+        DeclareLaunchArgument('footprint_padding', default_value='0.0'),
         OpaqueFunction(function=start),
     ])

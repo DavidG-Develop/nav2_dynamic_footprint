@@ -50,14 +50,16 @@ footprint_topic | dynamic_footprint
 use_stamped_polygon | false
 publish_rate | 10.0 Hz
 max_transform_age | 0.5 s
+footprint_padding | 0.0 m
 
-`publish_rate` and `max_transform_age` can be changed at runtime; invalid changes
+`publish_rate`, `max_transform_age`, and `footprint_padding` can be changed at runtime; invalid changes
 are rejected. Frame, topic, message type, and description-source parameters are read-only.
 See [example configuration](config/footprint.yaml).
 
 ```bash
 ros2 param set /dynamic_footprint publish_rate 20.0
 ros2 param set /dynamic_footprint max_transform_age 0.3
+ros2 param set /dynamic_footprint footprint_padding 0.05
 ```
 The public `convex_hull(std::vector<Point>)` API returns a counterclockwise hull
 and rejects non-finite or degenerate input.
@@ -66,6 +68,12 @@ All collision geometry contributes to a convex XY envelope. Boxes and meshes use
 vertices; spheres and cylinders use conservative bounding prisms. Missing or stale
 TF withholds the entire update; Nav2 retains its previous footprint. Logs report
 startup waiting, persistent failures, publishing interruptions, and recovery.
+
+`footprint_padding` offsets each hull edge outward in metres, with conservative
+mitered corners. It must be finite and nonnegative; zero preserves the original hull.
+Also available as a launch argument: `footprint_padding:=0.05`. Set both Nav2
+costmaps' `footprint_padding: 0.0` when this node supplies the margin; otherwise
+Nav2 adds its own padding on top.
 
 ## Nav2 integration
 

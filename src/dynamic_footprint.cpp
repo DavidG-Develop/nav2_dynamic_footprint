@@ -22,12 +22,15 @@ namespace nav2_dynamic_footprint
 {
 namespace
 {
-void validate_tuning(double rate, double age)
+void validate_tuning(double rate, double age, double padding)
 {
   if (!std::isfinite(rate) || rate <= 0.0 || rate > 1000.0 ||
     !std::isfinite(age) || age <= 0.0)
   {
     throw std::invalid_argument("publish_rate must be in (0, 1000] and max_transform_age > 0");
+  }
+  if (!std::isfinite(padding) || padding < 0.0) {
+    throw std::invalid_argument("footprint_padding must be finite and >= 0");
   }
 }
 }  // namespace
@@ -46,6 +49,7 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
   this->template declare_parameter<bool>("use_stamped_polygon", false, startup);
   this->template declare_parameter<double>("publish_rate", 10.0);
   this->template declare_parameter<double>("max_transform_age", 0.5);
+  this->template declare_parameter<double>("footprint_padding", 0.0);
   validation_callback_ = this->add_on_set_parameters_callback(
     [this](const std::vector<rclcpp::Parameter> & parameters) {
       std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -53,15 +57,18 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
       result.successful = true;
       double rate = this->get_parameter("publish_rate").as_double();
       double age = this->get_parameter("max_transform_age").as_double();
+      double padding = this->get_parameter("footprint_padding").as_double();
       try {
         for (const auto & parameter : parameters) {
           if (parameter.get_name() == "publish_rate") {
             rate = parameter.as_double();
           } else if (parameter.get_name() == "max_transform_age") {
             age = parameter.as_double();
+          } else if (parameter.get_name() == "footprint_padding") {
+            padding = parameter.as_double();
           }
         }
-        validate_tuning(rate, age);
+        validate_tuning(rate, age, padding);
       } catch (const std::exception & error) {
         result.successful = false;
         result.reason = error.what();
@@ -79,17 +86,20 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
       const auto tuning_changed = [](const auto & parameters) {
         return std::any_of(
           parameters.begin(), parameters.end(), [](const auto & parameter) {
-            return parameter.name == "publish_rate" || parameter.name == "max_transform_age";
+            return parameter.name == "publish_rate" || parameter.name == "max_transform_age" ||
+                   parameter.name == "footprint_padding";
           });
       };
       if (!tuning_changed(event->new_parameters) && !tuning_changed(event->changed_parameters)) {
         return;
       }
-      const auto parameters = this->get_parameters({"publish_rate", "max_transform_age"});
+      const auto parameters = this->get_parameters(
+        {"publish_rate", "max_transform_age", "footprint_padding"});
       std::lock_guard<std::recursive_mutex> lock(mutex_);
       const bool rate_changed = publish_rate_ != parameters[0].as_double();
       publish_rate_ = parameters[0].as_double();
       max_transform_age_ = parameters[1].as_double();
+      footprint_padding_ = parameters[2].as_double();
       if (active_ && rate_changed) {
         reset_timer();
       }
@@ -107,7 +117,8 @@ void FootprintNode<NodeT>::configure_runtime()
   use_stamped_polygon_ = this->get_parameter("use_stamped_polygon").as_bool();
   publish_rate_ = this->get_parameter("publish_rate").as_double();
   max_transform_age_ = this->get_parameter("max_transform_age").as_double();
-  validate_tuning(publish_rate_, max_transform_age_);
+  footprint_padding_ = this->get_parameter("footprint_padding").as_double();
+  validate_tuning(publish_rate_, max_transform_age_, footprint_padding_);
   if (base_frame_.empty() || topic.empty() || description_topic.empty()) {
     throw std::invalid_argument("Frame and topic names must not be empty");
   }
@@ -275,12 +286,18 @@ void FootprintNode<NodeT>::update()
         points.push_back({p.x(), p.y()});
       }
     }
-    const auto hull = convex_hull(std::move(points));
+    auto hull = convex_hull(std::move(points));
+    if (footprint_padding_ > 0.0) {
+      hull = pad_convex_polygon(hull, footprint_padding_);
+    }
     geometry_msgs::msg::Polygon polygon;
     for (const auto & point : hull) {
       geometry_msgs::msg::Point32 p;
       p.x = static_cast<float>(point.x);
       p.y = static_cast<float>(point.y);
+      if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+        throw std::runtime_error("Footprint coordinates exceed Polygon float32 range");
+      }
       polygon.points.push_back(p);
     }
     if (use_stamped_polygon_) {
