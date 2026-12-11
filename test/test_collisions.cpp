@@ -62,6 +62,7 @@ protected:
   }
 };
 
+// Check that collision origin translation and rotation produce the expected box bounds.
 TEST_F(Collisions, RotatedOffsetBox)
 {
   expectBounds(
@@ -69,6 +70,7 @@ TEST_F(Collisions, RotatedOffsetBox)
     0.5, 1.5, 1, 3);
 }
 
+// Check that sphere and rotated cylinder bounds conservatively contain their geometry.
 TEST_F(Collisions, CurvedPrimitivesConservativelyBounded)
 {
   expectBounds("<sphere radius='1'/>", "", -1, 1, -1, 1);
@@ -77,6 +79,7 @@ TEST_F(Collisions, CurvedPrimitivesConservativelyBounded)
     "<origin rpy='1.5707963267948966 0 0'/>", -1, 1, -2, 2);
 }
 
+// Load a mesh resource and verify that scale and collision origin affect its bounds.
 TEST_F(Collisions, ScaledMeshResource)
 {
   expectBounds(
@@ -84,6 +87,7 @@ TEST_F(Collisions, ScaledMeshResource)
     "<origin xyz='1 2 0'/>", 1, 3, 2, 5);
 }
 
+// Reject malformed URDF, missing collisions, and invalid primitive dimensions.
 TEST_F(Collisions, InvalidDescriptionAndEmptyCollisionsFailConstruction)
 {
   rclcpp::NodeOptions invalid;
@@ -101,6 +105,7 @@ TEST_F(Collisions, InvalidDescriptionAndEmptyCollisionsFailConstruction)
     std::invalid_argument);
 }
 
+// Receive a retained URDF, apply updates, withhold invalid geometry, and recover.
 TEST_F(Collisions, RetainedTopicDescriptionAndUpdates)
 {
   auto source = std::make_shared<rclcpp::Node>("description_source");
@@ -170,6 +175,7 @@ TEST_F(Collisions, RetainedTopicDescriptionAndUpdates)
   ASSERT_TRUE(wait([&]() {return max_x() == 3.0;}));
 }
 
+// Use explicit URDF parameters without subscribing to the description topic.
 TEST_F(Collisions, ParameterDescriptionDisablesTopicSubscription)
 {
   auto node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(

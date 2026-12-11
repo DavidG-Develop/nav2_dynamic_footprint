@@ -86,8 +86,10 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
       const auto tuning_changed = [](const auto & parameters) {
         return std::any_of(
           parameters.begin(), parameters.end(), [](const auto & parameter) {
-            return parameter.name == "publish_rate" || parameter.name == "max_transform_age" ||
-                   parameter.name == "footprint_padding";
+            if (parameter.name == "footprint_padding") {
+              return true;
+            }
+            return parameter.name == "publish_rate" || parameter.name == "max_transform_age";
           });
       };
       if (!tuning_changed(event->new_parameters) && !tuning_changed(event->changed_parameters)) {

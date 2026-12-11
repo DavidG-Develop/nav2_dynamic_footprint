@@ -12,9 +12,9 @@ import launch_testing.actions
 import launch_testing.asserts
 from lifecycle_msgs.srv import ChangeState
 import pytest
+from rcl_interfaces.srv import SetParametersAtomically
 import rclpy
 from rclpy.parameter import Parameter
-from rclpy.parameter_client import AsyncParameterClient
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
@@ -82,6 +82,7 @@ class TestFootprint(unittest.TestCase):
     def tearDownClass(cls):
         rclpy.shutdown()
 
+    # Verify moving geometry, runtime padding, TF recovery, and lifecycle bonds with Nav2.
     def test_dynamic_geometry_and_nav2(self, proc_output, standalone):
         node = rclpy.create_node('footprint_test')
         messages = {}
@@ -114,7 +115,8 @@ class TestFootprint(unittest.TestCase):
             return client is not None and client.service_is_ready()
 
         manager_client = node.create_client(Trigger, '/test_manager/is_active')
-        tuning = AsyncParameterClient(node, '/standalone')
+        tuning = node.create_client(
+            SetParametersAtomically, '/standalone/set_parameters_atomically')
         angle = 0.0
 
         def tick():
@@ -175,10 +177,12 @@ class TestFootprint(unittest.TestCase):
                 for actual, expected in zip(bounds(messages[topic]), [-0.5, 0.5, -0.5, 2.0]):
                     self.assertAlmostEqual(actual, expected, places=3)
             # Runtime padding must reach the real Nav2 costmap without restarting either node.
-            self.assertTrue(wait(lambda: tuning.wait_for_services(timeout_sec=0.0)))
+            self.assertTrue(wait(tuning.service_is_ready))
             for padding in [0.05, 0.0]:
-                future = tuning.set_parameters_atomically([
-                    Parameter('footprint_padding', value=padding)])
+                request = SetParametersAtomically.Request()
+                request.parameters = [
+                    Parameter('footprint_padding', value=padding).to_parameter_msg()]
+                future = tuning.call_async(request)
                 self.assertTrue(wait(future.done))
                 self.assertTrue(future.result().result.successful)
                 self.assertTrue(wait(lambda: all(
@@ -212,5 +216,6 @@ class TestFootprint(unittest.TestCase):
 @launch_testing.post_shutdown_test()
 class TestExit(unittest.TestCase):
 
+    # Check that all launched integration processes exit successfully.
     def test_exit(self, proc_info):
         launch_testing.asserts.assertExitCodes(proc_info)

@@ -55,6 +55,7 @@ def generate_test_description():
 
 class TestModes(unittest.TestCase):
 
+    # Exercise all launch modes, padding, namespaces, and lifecycle publication gating.
     def test_modes(self):
         rclpy.init()
         node = rclpy.create_node('launch_modes_observer')
@@ -133,6 +134,7 @@ class TestModes(unittest.TestCase):
 @launch_testing.post_shutdown_test()
 class TestExit(unittest.TestCase):
 
+    # Check clean process exits and remove the temporary URDF directory.
     def test_exit(self, proc_info, temporary):
         try:
             launch_testing.asserts.assertExitCodes(proc_info)

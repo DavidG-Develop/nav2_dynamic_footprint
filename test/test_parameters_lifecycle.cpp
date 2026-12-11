@@ -45,6 +45,7 @@ protected:
   static void TearDownTestSuite() {rclcpp::shutdown();}
 };
 
+// Reject invalid or read-only parameter changes without committing partial updates.
 TEST_F(ParametersLifecycle, RejectedAtomicUpdatesHaveNoSideEffects)
 {
   auto node = std::make_shared<DynamicFootprint>(options());
@@ -79,16 +80,22 @@ TEST_F(ParametersLifecycle, RejectedAtomicUpdatesHaveNoSideEffects)
   for (const double padding : {-0.1, std::numeric_limits<double>::infinity(),
       std::numeric_limits<double>::quiet_NaN()})
   {
-    EXPECT_FALSE(node->set_parameters_atomically({
+    EXPECT_FALSE(
+      node->set_parameters_atomically(
+    {
       rclcpp::Parameter("publish_rate", 20.0),
       rclcpp::Parameter("footprint_padding", padding)}).successful);
     EXPECT_DOUBLE_EQ(node->get_parameter("publish_rate").as_double(), 10.0);
     EXPECT_DOUBLE_EQ(node->get_parameter("footprint_padding").as_double(), 0.0);
   }
-  EXPECT_FALSE(node->set_parameters_atomically({rclcpp::Parameter("footprint_padding",
-      1)}).successful);
+  EXPECT_FALSE(
+    node->set_parameters_atomically(
+      {rclcpp::Parameter(
+          "footprint_padding",
+          1)}).successful);
 }
 
+// Apply runtime padding to both message types without accumulating margins between updates.
 TEST_F(ParametersLifecycle, PaddingUpdatesBothMessageTypesWithoutAccumulation)
 {
   for (const bool stamped : {false, true}) {
@@ -121,21 +128,28 @@ TEST_F(ParametersLifecycle, PaddingUpdatesBothMessageTypesWithoutAccumulation)
     executor.add_node(observer);
     spin_for(executor, 400ms);
     EXPECT_NEAR(max_x, 0.55, 1e-6);
-    ASSERT_TRUE(node->set_parameters_atomically({
+    ASSERT_TRUE(
+      node->set_parameters_atomically(
+    {
       rclcpp::Parameter("footprint_padding", 0.1)}).successful);
     spin_for(executor, 300ms);
     EXPECT_NEAR(max_x, 0.6, 1e-6);
-    EXPECT_FALSE(node->set_parameters_atomically({
+    EXPECT_FALSE(
+      node->set_parameters_atomically(
+    {
       rclcpp::Parameter("footprint_padding", -0.1)}).successful);
     spin_for(executor, 300ms);
     EXPECT_NEAR(max_x, 0.6, 1e-6);
-    ASSERT_TRUE(node->set_parameters_atomically({
+    ASSERT_TRUE(
+      node->set_parameters_atomically(
+    {
       rclcpp::Parameter("footprint_padding", 0.0)}).successful);
     spin_for(executor, 300ms);
     EXPECT_NEAR(max_x, 0.5, 1e-6);
   }
 }
 
+// Check that runtime publish-rate changes alter the observed message frequency.
 TEST_F(ParametersLifecycle, PublishRateChangesImmediately)
 {
   auto node = std::make_shared<DynamicFootprint>(options());
@@ -160,6 +174,7 @@ TEST_F(ParametersLifecycle, PublishRateChangesImmediately)
   EXPECT_GT(count - slow, 30u);
 }
 
+// Publish only while active and release publishers on cleanup and shutdown.
 TEST_F(ParametersLifecycle, LifecycleTransitionsGatePublishingAndReleaseResources)
 {
   auto node = std::make_shared<DynamicFootprintLifecycle>(options());
@@ -189,7 +204,9 @@ TEST_F(ParametersLifecycle, LifecycleTransitionsGatePublishingAndReleaseResource
   EXPECT_EQ(count, 0u);
   expect_no_publishers();
   for (int cycle = 0; cycle < 2; ++cycle) {
-    ASSERT_TRUE(node->set_parameters_atomically({
+    ASSERT_TRUE(
+      node->set_parameters_atomically(
+    {
       rclcpp::Parameter("footprint_padding", 0.1 * (cycle + 1))}).successful);
     ASSERT_EQ(node->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     const auto before = count;
@@ -223,6 +240,7 @@ TEST_F(ParametersLifecycle, LifecycleTransitionsGatePublishingAndReleaseResource
   expect_no_publishers();
 }
 
+// Recover from a failed configuration after correcting the invalid parameter.
 TEST_F(ParametersLifecycle, FailedConfigurationCanBeRetriedAfterTuningCorrection)
 {
   auto invalid = options();
@@ -238,6 +256,7 @@ TEST_F(ParametersLifecycle, FailedConfigurationCanBeRetriedAfterTuningCorrection
   EXPECT_EQ(node->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
 }
 
+// Gate publication by TF age and preserve the geometry timestamp in stamped messages.
 TEST_F(ParametersLifecycle, TransformAgeChangesAffectPublication)
 {
   auto config = options();
@@ -296,6 +315,7 @@ TEST_F(ParametersLifecycle, TransformAgeChangesAffectPublication)
   EXPECT_EQ(count, stopped);
 }
 
+// Apply the latest committed tuning and ignore rejected changes and stale event payloads.
 TEST_F(ParametersLifecycle, OnlyLatestCommittedTuningChangesPublishing)
 {
   auto node = std::make_shared<DynamicFootprint>(options());

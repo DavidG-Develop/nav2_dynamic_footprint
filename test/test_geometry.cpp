@@ -6,6 +6,7 @@
 
 #include "nav2_dynamic_footprint/geometry.hpp"
 
+// Build a counterclockwise hull containing only the outermost unique points.
 TEST(Geometry, CounterclockwiseHullDiscardsDuplicatesAndInteriorPoints)
 {
   const auto hull = nav2_dynamic_footprint::convex_hull(
@@ -21,6 +22,7 @@ TEST(Geometry, CounterclockwiseHullDiscardsDuplicatesAndInteriorPoints)
   EXPECT_DOUBLE_EQ(hull[3].y, 1);
 }
 
+// Reject point sets that cannot form a finite polygon with nonzero area.
 TEST(Geometry, RejectsDegenerateAndNonFiniteInputs)
 {
   using nav2_dynamic_footprint::convex_hull;
@@ -32,6 +34,7 @@ TEST(Geometry, RejectsDegenerateAndNonFiniteInputs)
     std::invalid_argument);
 }
 
+// Expand an offset rectangle by the requested margin and preserve zero-padding coordinates.
 TEST(Geometry, PaddingExpandsOffsetRectangleAndZeroPreservesVertices)
 {
   using namespace nav2_dynamic_footprint;
@@ -49,6 +52,7 @@ TEST(Geometry, PaddingExpandsOffsetRectangleAndZeroPreservesVertices)
   EXPECT_NEAR(padded[2].y, 4.1, 1e-12);
 }
 
+// Check perpendicular padding distances on rotated, sharp, and nearly collinear edges.
 TEST(Geometry, PaddingProvidesEdgeClearanceForRotatedAndAcutePolygons)
 {
   using namespace nav2_dynamic_footprint;
@@ -74,6 +78,7 @@ TEST(Geometry, PaddingProvidesEdgeClearanceForRotatedAndAcutePolygons)
   }
 }
 
+// Reject invalid padding values and polygons that violate the padding preconditions.
 TEST(Geometry, PaddingRejectsInvalidInputs)
 {
   using namespace nav2_dynamic_footprint;
