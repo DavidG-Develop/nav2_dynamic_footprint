@@ -42,11 +42,12 @@ protected:
       });
     executor.add_node(footprint_node);
     executor.add_node(test_node);
-    ASSERT_TRUE(wait_until([this]() {
-        return test_node->count_subscribers("/tf") > 0 &&
-               test_node->count_subscribers("/tf_static") > 0 &&
-               footprint_subscription->get_publisher_count() > 0;
-      }));
+    const auto endpoints_ready = [this]() {
+        const bool dynamic_ready = test_node->count_subscribers("/tf") > 0;
+        const bool static_ready = test_node->count_subscribers("/tf_static") > 0;
+        return dynamic_ready && static_ready && footprint_subscription->get_publisher_count() > 0;
+      };
+    ASSERT_TRUE(wait_until(endpoints_ready));
   }
 
   template<typename Predicate>
@@ -141,9 +142,10 @@ TEST_F(Transforms, StaticTransformsDoNotExpire)
     {make_transform("left", -2, static_stamp),
       make_transform("right", 3, static_stamp)});
   ASSERT_TRUE(wait_until([this]() {return footprints.size() >= 2;}));
-  EXPECT_GE(rclcpp::Time(footprints.front()->header.stamp), test_start);
-  EXPECT_GT(rclcpp::Time(footprints.back()->header.stamp),
-    rclcpp::Time(footprints.front()->header.stamp));
+  const rclcpp::Time first_stamp(footprints.front()->header.stamp);
+  const rclcpp::Time latest_stamp(footprints.back()->header.stamp);
+  EXPECT_GE(first_stamp, test_start);
+  EXPECT_GT(latest_stamp, first_stamp);
   expect_x_bounds(-2.5, 3.5);
 }
 
