@@ -173,6 +173,21 @@ TEST_F(Collisions, RetainedTopicDescriptionAndUpdates)
   description.data = xml("6 1 1");
   publisher->publish(description);
   ASSERT_TRUE(wait([&]() {return max_x() == 3.0;}));
+  // Reusing a mesh URI must still rebuild geometry when its scale or origin changes.
+  const auto mesh_xml = [](const std::string & scale, const std::string & origin) {
+      return "<robot name='test'><link name='base_link'><collision><origin xyz='" + origin +
+             "'/><geometry><mesh filename='file://" TEST_MESH "' scale='" + scale +
+             "'/></geometry></collision></link></robot>";
+    };
+  description.data = mesh_xml("1 1 1", "0 0 0");
+  publisher->publish(description);
+  ASSERT_TRUE(wait([&]() {return max_x() == 1.0;}));
+  description.data = mesh_xml("4 2 3", "5 0 0");
+  publisher->publish(description);
+  ASSERT_TRUE(wait([&]() {return max_x() == 9.0;}));
+  description.data = xml("2 1 1");
+  publisher->publish(description);
+  ASSERT_TRUE(wait([&]() {return max_x() == 1.0;}));
 }
 
 // Use explicit URDF parameters without subscribing to the description topic.

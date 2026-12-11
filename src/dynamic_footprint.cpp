@@ -1,5 +1,6 @@
 #include "nav2_dynamic_footprint/dynamic_footprint.hpp"
 #include "nav2_dynamic_footprint/geometry.hpp"
+#include "nav2_dynamic_footprint/mesh_geometry.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -197,10 +198,17 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
         if (!shape || shape->vertex_count == 0) {
           throw std::invalid_argument("Cannot load collision mesh: " + mesh->filename);
         }
+        std::vector<MeshVertex> vertices;
+        vertices.reserve(shape->vertex_count);
         for (unsigned int i = 0; i < shape->vertex_count; ++i) {
+          vertices.push_back(
+            {shape->vertices[3 * i], shape->vertices[3 * i + 1], shape->vertices[3 * i + 2]});
+        }
+        const auto reduced = reduce_mesh_vertices(std::move(vertices));
+        output.vertices.reserve(reduced.size());
+        for (const auto & vertex : reduced) {
           output.vertices.push_back(
-            origin * tf2::Vector3(
-              shape->vertices[3 * i], shape->vertices[3 * i + 1], shape->vertices[3 * i + 2]));
+            origin * tf2::Vector3(vertex[0], vertex[1], vertex[2]));
         }
       } else {
         throw std::invalid_argument("Unsupported collision geometry");

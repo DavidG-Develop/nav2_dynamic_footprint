@@ -36,6 +36,7 @@ ros2 launch nav2_dynamic_footprint dynamic_footprint.launch.py
 Alternatively, add `urdf:=/absolute/path/to/robot.urdf` to load a file. An explicit
 `robot_description` parameter takes precedence over the topic. Use
 `robot_description_topic:=/robot/robot_description` for a namespaced publisher.
+Topic updates reload the geometry; URDF files are read once at launch.
 
 Component: `nav2_dynamic_footprint::DynamicFootprint` (`rclcpp::NodeOptions`).
 Standalone: `dynamic_footprint_node`. Output: `geometry_msgs/msg/Polygon` in
@@ -64,8 +65,8 @@ ros2 param set /dynamic_footprint footprint_padding 0.05
 The public `convex_hull(std::vector<Point>)` API returns a counterclockwise hull
 and rejects non-finite or degenerate input.
 
-All collision geometry contributes to a convex XY envelope. Boxes and meshes use
-vertices; spheres and cylinders use conservative bounding prisms. Missing or stale
+All collision geometry contributes to a convex XY envelope. Meshes cache 3D hull
+vertices when loaded; boxes, spheres, and cylinders use bounding prisms. Missing or stale
 TF withholds the entire update; Nav2 retains its previous footprint. Logs report
 startup waiting, persistent failures, publishing interruptions, and recovery.
 
