@@ -167,9 +167,9 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
     throw std::invalid_argument("robot_description must contain base_frame");
   }
   for (const auto & entry : model.links_) {
+    Collision output;
+    output.frame = entry.first;
     for (const auto & collision : entry.second->collision_array) {
-      Collision output;
-      output.frame = entry.first;
       const auto & pose = collision->origin;
       const tf2::Transform origin(
         tf2::Quaternion(pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w),
@@ -205,7 +205,7 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
             {shape->vertices[3 * i], shape->vertices[3 * i + 1], shape->vertices[3 * i + 2]});
         }
         const auto reduced = reduce_mesh_vertices(std::move(vertices));
-        output.vertices.reserve(reduced.size());
+        output.vertices.reserve(output.vertices.size() + reduced.size());
         for (const auto & vertex : reduced) {
           output.vertices.push_back(
             origin * tf2::Vector3(vertex[0], vertex[1], vertex[2]));
@@ -228,6 +228,8 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
           }
         }
       }
+    }
+    if (!output.vertices.empty()) {
       collisions.push_back(std::move(output));
     }
   }

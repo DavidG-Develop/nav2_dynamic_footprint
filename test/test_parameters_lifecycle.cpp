@@ -256,6 +256,56 @@ TEST_F(ParametersLifecycle, FailedConfigurationCanBeRetriedAfterTuningCorrection
   EXPECT_EQ(node->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
 }
 
+// Transform every collision on a moving link, including distinct collision origins.
+TEST_F(ParametersLifecycle, MultipleCollisionsFollowTheirLinkTransform)
+{
+  rclcpp::NodeOptions config;
+  config.append_parameter_override(
+    "robot_description",
+    "<robot name='test'><link name='base_link'/><link name='moving'>"
+    "<collision><origin xyz='-2 0 0'/><geometry><box size='1 1 1'/></geometry></collision>"
+    "<collision><origin xyz='2 0 0'/><geometry><box size='1 1 1'/></geometry></collision>"
+    "</link><joint name='joint' type='fixed'><parent link='base_link'/>"
+    "<child link='moving'/></joint></robot>");
+  auto node = std::make_shared<DynamicFootprint>(config);
+  auto source = std::make_shared<rclcpp::Node>("multi_collision_source");
+  tf2_ros::TransformBroadcaster broadcaster(*source);
+  double offset = 0.0;
+  auto timer = source->create_wall_timer(
+    20ms, [&]() {
+      geometry_msgs::msg::TransformStamped transform;
+      transform.header.frame_id = "base_link";
+      transform.child_frame_id = "moving";
+      transform.header.stamp = source->now();
+      transform.transform.translation.x = offset;
+      transform.transform.rotation.w = 1.0;
+      broadcaster.sendTransform(transform);
+    });
+  geometry_msgs::msg::Polygon::ConstSharedPtr received;
+  auto subscription = source->create_subscription<geometry_msgs::msg::Polygon>(
+    "/dynamic_footprint", 10, [&](geometry_msgs::msg::Polygon::ConstSharedPtr msg) {
+      received = std::move(msg);
+    });
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+  executor.add_node(source);
+  const auto check_bounds = [&]() {
+      ASSERT_TRUE(received);
+      double min_x = std::numeric_limits<double>::infinity(), max_x = -min_x;
+      for (const auto & point : received->points) {
+        min_x = std::min(min_x, static_cast<double>(point.x));
+        max_x = std::max(max_x, static_cast<double>(point.x));
+      }
+      EXPECT_NEAR(min_x, offset - 2.5, 1e-6);
+      EXPECT_NEAR(max_x, offset + 2.5, 1e-6);
+    };
+  spin_for(executor, 500ms);
+  check_bounds();
+  offset = 3.0;
+  spin_for(executor, 500ms);
+  check_bounds();
+}
+
 // Gate publication by TF age and preserve the geometry timestamp in stamped messages.
 TEST_F(ParametersLifecycle, TransformAgeChangesAffectPublication)
 {
