@@ -11,6 +11,7 @@
 #include "bondcpp/bond.hpp"
 #include "geometry_msgs/msg/polygon.hpp"
 #include "geometry_msgs/msg/polygon_stamped.hpp"
+#include "nav2_dynamic_footprint/geometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rcl_interfaces/msg/parameter_event.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
@@ -60,6 +61,9 @@ private:
   double max_transform_age_{0.5};
   double footprint_padding_{0.0};
   std::vector<Collision> collisions_;
+  std::vector<Point> projected_points_;
+  std::vector<Point> hull_;
+  std::vector<Point> padded_hull_;
   std::unique_ptr<tf2_ros::Buffer> buffer_;
   std::unique_ptr<tf2_ros::TransformListener> listener_;
   typename Publisher<geometry_msgs::msg::Polygon>::SharedPtr publisher_;

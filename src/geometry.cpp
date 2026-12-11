@@ -8,6 +8,16 @@ namespace nav2_dynamic_footprint
 {
 std::vector<Point> convex_hull(std::vector<Point> points)
 {
+  std::vector<Point> hull;
+  convex_hull(points, hull);
+  return hull;
+}
+
+void convex_hull(std::vector<Point> & points, std::vector<Point> & hull)
+{
+  if (&points == &hull) {
+    throw std::invalid_argument("Hull input and output must not alias");
+  }
   for (const auto & p : points) {
     if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
       throw std::invalid_argument("Non-finite footprint coordinate");
@@ -25,7 +35,7 @@ std::vector<Point> convex_hull(std::vector<Point> points)
   const auto cross = [](const Point & a, const Point & b, const Point & c) {
       return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     };
-  std::vector<Point> hull;
+  hull.clear();
   for (const auto & p : points) {
     while (hull.size() >= 2 && cross(hull[hull.size() - 2], hull.back(), p) <= 0.0) {
       hull.pop_back();
@@ -45,11 +55,21 @@ std::vector<Point> convex_hull(std::vector<Point> points)
   if (hull.size() < 3) {
     throw std::invalid_argument("Footprint must have nonzero area");
   }
-  return hull;
 }
 
 std::vector<Point> pad_convex_polygon(const std::vector<Point> & polygon, double padding)
 {
+  std::vector<Point> padded;
+  pad_convex_polygon(polygon, padding, padded);
+  return padded;
+}
+
+void pad_convex_polygon(
+  const std::vector<Point> & polygon, double padding, std::vector<Point> & padded)
+{
+  if (&polygon == &padded) {
+    throw std::invalid_argument("Padding input and output must not alias");
+  }
   if (!std::isfinite(padding) || padding < 0.0 || polygon.size() < 3) {
     throw std::invalid_argument("Padding must be finite and nonnegative; polygon needs 3 vertices");
   }
@@ -58,7 +78,7 @@ std::vector<Point> pad_convex_polygon(const std::vector<Point> & polygon, double
       throw std::invalid_argument("Non-finite footprint coordinate");
     }
   }
-  std::vector<Point> padded;
+  padded.clear();
   padded.reserve(polygon.size());
   for (size_t i = 0; i < polygon.size(); ++i) {
     const auto & previous = polygon[(i + polygon.size() - 1) % polygon.size()];
@@ -86,6 +106,5 @@ std::vector<Point> pad_convex_polygon(const std::vector<Point> & polygon, double
     }
     padded.push_back(result);
   }
-  return padded;
 }
 }  // namespace nav2_dynamic_footprint

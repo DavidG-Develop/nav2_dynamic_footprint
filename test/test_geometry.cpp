@@ -92,3 +92,49 @@ TEST(Geometry, PaddingRejectsInvalidInputs)
   EXPECT_THROW(pad_convex_polygon({{0, 0}, {0, 1}, {1, 0}}, 0.1), std::invalid_argument);
   EXPECT_THROW(pad_convex_polygon({{0, 0}, {1, 0}, {2, 0}}, 0.1), std::invalid_argument);
 }
+
+// Repeated calculations retain backing storage and discard all results from the previous call.
+TEST(Geometry, ReusesBuffersWithoutRetainingOldGeometry)
+{
+  using namespace nav2_dynamic_footprint;
+  std::vector<Point> points, hull, padded;
+  points.reserve(16);
+  hull.reserve(16);
+  padded.reserve(16);
+  const auto * point_storage = points.data();
+  const auto * hull_storage = hull.data();
+  const auto * padding_storage = padded.data();
+  for (const double size : {1.0, 2.0, 0.5}) {
+    points = {{0, 0}, {size, 0}, {size, size}, {0, size}, {size / 2, size / 2}};
+    const auto expected = convex_hull(points);
+    convex_hull(points, hull);
+    ASSERT_EQ(hull.size(), expected.size());
+    for (size_t i = 0; i < hull.size(); ++i) {
+      EXPECT_DOUBLE_EQ(hull[i].x, expected[i].x);
+      EXPECT_DOUBLE_EQ(hull[i].y, expected[i].y);
+    }
+    pad_convex_polygon(hull, 0.1, padded);
+    ASSERT_EQ(padded.size(), 4u);
+    EXPECT_NEAR(padded[2].x, size + 0.1, 1e-12);
+    EXPECT_EQ(points.data(), point_storage);
+    EXPECT_EQ(hull.data(), hull_storage);
+    EXPECT_EQ(padded.data(), padding_storage);
+  }
+}
+
+// Reject aliasing before mutating storage and allow a fresh calculation after invalid input.
+TEST(Geometry, ReusableBuffersRejectAliasingAndRecoverAfterFailure)
+{
+  using namespace nav2_dynamic_footprint;
+  std::vector<Point> points{{0, 0}, {1, 0}, {0, 1}}, hull;
+  EXPECT_THROW(convex_hull(points, points), std::invalid_argument);
+  EXPECT_THROW(pad_convex_polygon(points, 0.1, points), std::invalid_argument);
+  std::vector<Point> empty;
+  EXPECT_THROW(convex_hull(empty, hull), std::invalid_argument);
+  convex_hull(points, hull);
+  EXPECT_EQ(hull.size(), 3u);
+  std::vector<Point> padded;
+  EXPECT_THROW(pad_convex_polygon(hull, -1.0, padded), std::invalid_argument);
+  pad_convex_polygon(hull, 0.1, padded);
+  EXPECT_EQ(padded.size(), 3u);
+}

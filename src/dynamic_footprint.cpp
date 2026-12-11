@@ -227,6 +227,11 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
     throw std::invalid_argument("URDF has no collision geometry");
   }
   collisions_ = std::move(collisions);
+  size_t vertex_count = 0;
+  for (const auto & collision : collisions_) {
+    vertex_count += collision.vertices.size();
+  }
+  projected_points_.reserve(vertex_count);
 }
 
 template<typename NodeT>
@@ -237,7 +242,8 @@ void FootprintNode<NodeT>::update()
     return;
   }
   try {
-    std::vector<Point> points;
+    auto & points = projected_points_;
+    points.clear();
     // Query cached transforms directly; no timeout or dedicated listener thread is needed.
     const tf2::BufferCore & transforms = *buffer_;
     // A common timestamp prevents mixing independently moving links at different times.
@@ -288,12 +294,15 @@ void FootprintNode<NodeT>::update()
         points.push_back({p.x(), p.y()});
       }
     }
-    auto hull = convex_hull(std::move(points));
+    convex_hull(points, hull_);
+    const auto * footprint = &hull_;
     if (footprint_padding_ > 0.0) {
-      hull = pad_convex_polygon(hull, footprint_padding_);
+      pad_convex_polygon(hull_, footprint_padding_, padded_hull_);
+      footprint = &padded_hull_;
     }
     geometry_msgs::msg::Polygon polygon;
-    for (const auto & point : hull) {
+    polygon.points.reserve(footprint->size());
+    for (const auto & point : *footprint) {
       geometry_msgs::msg::Point32 p;
       p.x = static_cast<float>(point.x);
       p.y = static_cast<float>(point.y);
@@ -410,6 +419,9 @@ void FootprintNode<NodeT>::cleanup_runtime()
   publisher_.reset();
   stamped_publisher_.reset();
   collisions_.clear();
+  std::vector<Point>().swap(projected_points_);
+  std::vector<Point>().swap(hull_);
+  std::vector<Point>().swap(padded_hull_);
 }
 
 template class FootprintNode<rclcpp::Node>;
