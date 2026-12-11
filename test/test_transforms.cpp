@@ -1,0 +1,163 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "nav2_dynamic_footprint/dynamic_footprint.hpp"
+#include "tf2_ros/static_transform_broadcaster.hpp"
+#include "tf2_ros/transform_broadcaster.hpp"
+
+using namespace std::chrono_literals;
+using geometry_msgs::msg::PolygonStamped;
+using geometry_msgs::msg::TransformStamped;
+
+class Transforms : public ::testing::Test
+{
+protected:
+  static void SetUpTestSuite() {rclcpp::init(0, nullptr);}
+  static void TearDownTestSuite() {rclcpp::shutdown();}
+
+  void SetUp() override
+  {
+    const std::string box_collision =
+      "<collision><geometry><box size='1 1 1'/></geometry></collision>";
+    std::string urdf = "<robot name='test'><link name='base_link'>" + box_collision + "</link>";
+    for (const std::string link_name : {"left", "right"}) {
+      urdf += "<link name='" + link_name + "'>" + box_collision + "</link>"
+        "<joint name='joint_" + link_name + "' type='continuous'><parent link='base_link'/>"
+        "<child link='" + link_name + "'/></joint>";
+    }
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("robot_description", urdf + "</robot>");
+    options.append_parameter_override("use_stamped_polygon", true);
+    options.append_parameter_override("max_transform_age", 30.0);
+    options.append_parameter_override("publish_rate", 20.0);
+    footprint_node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(options);
+    footprint_subscription = test_node->create_subscription<PolygonStamped>(
+      "/dynamic_footprint", 10, [this](PolygonStamped::ConstSharedPtr msg) {
+        footprints.push_back(msg);
+      });
+    executor.add_node(footprint_node);
+    executor.add_node(test_node);
+    ASSERT_TRUE(wait_until([this]() {
+        return test_node->count_subscribers("/tf") > 0 &&
+               test_node->count_subscribers("/tf_static") > 0 &&
+               footprint_subscription->get_publisher_count() > 0;
+      }));
+  }
+
+  template<typename Predicate>
+  bool wait_until(Predicate ready, std::chrono::milliseconds timeout = 5s)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+      executor.spin_once(10ms);
+      if (ready()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  TransformStamped make_transform(
+    const std::string & child_frame, double translation_x,
+    const rclcpp::Time & stamp)
+  {
+    TransformStamped tf_msg;
+    tf_msg.header.frame_id = "base_link";
+    tf_msg.child_frame_id = child_frame;
+    tf_msg.header.stamp = stamp;
+    tf_msg.transform.translation.x = translation_x;
+    tf_msg.transform.rotation.w = 1.0;
+    return tf_msg;
+  }
+
+  void expect_x_bounds(double expected_min_x, double expected_max_x)
+  {
+    ASSERT_FALSE(footprints.empty());
+    const auto & points = footprints.back()->polygon.points;
+    ASSERT_EQ(points.size(), 4u);
+    const auto x_bounds = std::minmax_element(
+      points.begin(), points.end(), [](const auto & a, const auto & b) {return a.x < b.x;});
+    EXPECT_FLOAT_EQ(x_bounds.first->x, expected_min_x);
+    EXPECT_FLOAT_EQ(x_bounds.second->x, expected_max_x);
+  }
+
+  rclcpp::Node::SharedPtr test_node = std::make_shared<rclcpp::Node>("tf_test_source");
+  tf2_ros::TransformBroadcaster tf_broadcaster{*test_node};
+  tf2_ros::StaticTransformBroadcaster static_tf_broadcaster{*test_node};
+  std::shared_ptr<nav2_dynamic_footprint::DynamicFootprint> footprint_node;
+  std::vector<PolygonStamped::ConstSharedPtr> footprints;
+  rclcpp::Subscription<PolygonStamped>::SharedPtr footprint_subscription;
+  rclcpp::executors::SingleThreadedExecutor executor;
+};
+
+// TF2 interpolates the left link to x = -4 m at the right link’s timestamp.
+TEST_F(Transforms, UsesCommonTimeForGeometryAndHeader)
+{
+  const auto common_time = test_node->now() - rclcpp::Duration::from_seconds(3);
+  const auto time_offset = rclcpp::Duration::from_seconds(1);
+  tf_broadcaster.sendTransform(
+    {make_transform("left", -2, common_time - time_offset),
+      make_transform("left", -6, common_time + time_offset),
+      make_transform("right", 3, common_time)});
+  ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
+  EXPECT_EQ(rclcpp::Time(footprints.back()->header.stamp), common_time);
+  expect_x_bounds(-4.5, 3.5);
+}
+
+// Wait for both link transforms before publishing the footprint.
+TEST_F(Transforms, MissingTransformBlocksPartialFootprint)
+{
+  const auto stamp = test_node->now();
+  tf_broadcaster.sendTransform(make_transform("left", -2, stamp));
+  ASSERT_FALSE(wait_until([this]() {return !footprints.empty();}, 300ms));
+  tf_broadcaster.sendTransform(make_transform("right", 3, stamp));
+  ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
+  expect_x_bounds(-2.5, 3.5);
+}
+
+// A future transform must block publication until the clock reaches its timestamp.
+TEST_F(Transforms, FutureTransformRecoversWhenClockCatchesUp)
+{
+  const auto future_stamp = test_node->now() + rclcpp::Duration::from_seconds(1);
+  static_tf_broadcaster.sendTransform(make_transform("left", -2, test_node->now()));
+  tf_broadcaster.sendTransform(make_transform("right", 3, future_stamp));
+  ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
+  EXPECT_GE(test_node->now(), future_stamp);
+  EXPECT_EQ(rclcpp::Time(footprints.front()->header.stamp), future_stamp);
+  expect_x_bounds(-2.5, 3.5);
+}
+
+// Old static transforms remain valid and the output uses the current node time.
+TEST_F(Transforms, StaticTransformsDoNotExpire)
+{
+  const auto test_start = test_node->now();
+  const auto static_stamp = test_start - rclcpp::Duration::from_seconds(120);
+  static_tf_broadcaster.sendTransform(
+    {make_transform("left", -2, static_stamp),
+      make_transform("right", 3, static_stamp)});
+  ASSERT_TRUE(wait_until([this]() {return footprints.size() >= 2;}));
+  EXPECT_GE(rclcpp::Time(footprints.front()->header.stamp), test_start);
+  EXPECT_GT(rclcpp::Time(footprints.back()->header.stamp),
+    rclcpp::Time(footprints.front()->header.stamp));
+  expect_x_bounds(-2.5, 3.5);
+}
+
+// Fresh but disjoint TF histories cannot form a footprint until their times overlap.
+TEST_F(Transforms, RequiresOverlappingTransformHistories)
+{
+  const auto right_stamp = test_node->now() - rclcpp::Duration::from_seconds(2);
+  const auto left_stamp = right_stamp - rclcpp::Duration::from_seconds(1);
+  tf_broadcaster.sendTransform(
+    {make_transform("left", -2, left_stamp),
+      make_transform("right", 3, right_stamp)});
+  ASSERT_FALSE(wait_until([this]() {return !footprints.empty();}, 300ms));
+  tf_broadcaster.sendTransform(make_transform("left", -4, right_stamp));
+  ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
+  EXPECT_EQ(rclcpp::Time(footprints.back()->header.stamp), right_stamp);
+  expect_x_bounds(-4.5, 3.5);
+}

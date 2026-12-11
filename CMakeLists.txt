@@ -76,6 +76,8 @@ if(BUILD_TESTING)
   target_compile_definitions(test_collisions PRIVATE
     TEST_MESH="${CMAKE_CURRENT_SOURCE_DIR}/test/tetrahedron_with_interior.stl")
   find_package(lifecycle_msgs REQUIRED)
+  ament_add_gtest(test_transforms test/test_transforms.cpp)
+  target_link_libraries(test_transforms dynamic_footprint)
   ament_add_gtest(test_parameters_lifecycle test/test_parameters_lifecycle.cpp)
   target_link_libraries(test_parameters_lifecycle
     dynamic_footprint lifecycle_msgs::lifecycle_msgs__rosidl_typesupport_cpp)
