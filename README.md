@@ -49,6 +49,7 @@ robot_description_topic | robot_description
 base_frame | base_link
 footprint_topic | dynamic_footprint
 use_stamped_polygon | false
+primitive_segments | 16
 enable_concave | false
 publish_rate | 10.0 Hz
 max_transform_age | 0.5 s
@@ -73,16 +74,22 @@ collision elements, fills holes, and falls back to one convex hull if the result
 is disconnected or invalid.
 **Nav2 footprint clearing can erase obstacles in concave gaps.**
 
-| Convex (default) | Concave (`enable_concave:=true`) |
-|:---:|:---:|
-| ![Top-down RViz view with the convex footprint spanning both arm tips](docs/convex.png) | ![Same pose with the concave footprint following each arm and leaving the gap open](docs/concave.png) |
+<p align="center">
+  <img src="docs/convex.png" width="48%" alt="Convex footprint spanning both arm tips">
+  <img src="docs/concave.png" width="48%" alt="Concave footprint following each arm and leaving the gap open">
+  <br>
+  <strong>Convex</strong> (left, default) and <strong>concave</strong> (right) over URDF collision geometry in RViz TopDownOrtho.
+</p>
 
 ***Performance notice** Footprint padding added negligible overhead in our benchmarks.
 Concave mode requires additional polygon union operations and may noticeably
 increase CPU usage depending on robot geometry and configuration.*
 
-Meshes cache 3D hull vertices when loaded. Boxes, spheres, and cylinders use
-bounding prisms. Missing or stale TF withholds the entire update. Nav2 retains
+`primitive_segments` (3–1024, startup only) controls the sides of the circumscribed
+polygons for spheres and prisms for cylinders. More sides give a tighter fit at
+higher computational cost. Meshes cache 3D hull vertices when loaded.
+
+Missing or stale TF withholds the entire update. Nav2 retains
 its previous footprint. Logs report
 startup waiting, persistent failures, publishing interruptions, and recovery.
 

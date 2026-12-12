@@ -23,6 +23,13 @@ namespace nav2_dynamic_footprint
 {
 namespace
 {
+void check_dimension(double value)
+{
+  if (!std::isfinite(value) || value <= 0.0) {
+    throw std::invalid_argument("Collision dimensions must be positive and finite");
+  }
+}
+
 void validate_tuning(double rate, double age, double padding)
 {
   if (!std::isfinite(rate) || rate <= 0.0 || rate > 1000.0 ||
@@ -48,6 +55,18 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
     "robot_description_topic", "robot_description", startup);
   this->template declare_parameter<std::string>("footprint_topic", "/dynamic_footprint", startup);
   this->template declare_parameter<bool>("use_stamped_polygon", false, startup);
+  const auto segments = this->template declare_parameter<int64_t>(
+    "primitive_segments", 16, startup);
+  if (segments < 3 || segments > 1024) {
+    throw std::invalid_argument("primitive_segments must be between 3 and 1024");
+  }
+  // Place the sides tangent to the unit circle, with the first edge normal along +X.
+  const double half_angle = std::acos(-1.0) / segments;
+  const double radius = 1.0 / std::cos(half_angle);
+  for (int i = 0; i < segments; ++i) {
+    const double angle = (2 * i + 1) * half_angle;
+    unit_ring_.push_back({radius * std::cos(angle), radius * std::sin(angle)});
+  }
   this->template declare_parameter<bool>("enable_concave", false);
   this->template declare_parameter<double>("publish_rate", 10.0);
   this->template declare_parameter<double>("max_transform_age", 0.5);
@@ -184,19 +203,35 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
       if (!geometry) {
         throw std::invalid_argument("Collision has no geometry: " + entry.first);
       }
-      double x = 0.0, y = 0.0, z = 0.0;
       if (geometry->type == urdf::Geometry::BOX) {
         const auto box = std::static_pointer_cast<urdf::Box>(geometry);
-        x = box->dim.x / 2.0;
-        y = box->dim.y / 2.0;
-        z = box->dim.z / 2.0;
+        const auto & size = box->dim;
+        check_dimension(size.x);
+        check_dimension(size.y);
+        check_dimension(size.z);
+        for (const double x : {-size.x, size.x}) {
+          for (const double y : {-size.y, size.y}) {
+            for (const double z : {-size.z, size.z}) {
+              output.vertices.push_back(origin * tf2::Vector3(x / 2, y / 2, z / 2));
+            }
+          }
+        }
       } else if (geometry->type == urdf::Geometry::SPHERE) {
         const auto sphere = std::static_pointer_cast<urdf::Sphere>(geometry);
-        x = y = z = sphere->radius;
+        check_dimension(sphere->radius);
+        output.spheres.push_back({origin.getOrigin(), sphere->radius});
+        continue;
       } else if (geometry->type == urdf::Geometry::CYLINDER) {
         const auto cylinder = std::static_pointer_cast<urdf::Cylinder>(geometry);
-        x = y = cylinder->radius;
-        z = cylinder->length / 2.0;
+        check_dimension(cylinder->radius);
+        check_dimension(cylinder->length);
+        const double half_length = cylinder->length / 2;
+        for (const auto & point : unit_ring_) {
+          for (const double z : {-half_length, half_length}) {
+            output.vertices.push_back(
+              origin * tf2::Vector3(point.x * cylinder->radius, point.y * cylinder->radius, z));
+          }
+        }
       } else if (geometry->type == urdf::Geometry::MESH) {
         const auto mesh = std::static_pointer_cast<urdf::Mesh>(geometry);
         std::unique_ptr<shapes::Mesh> shape(shapes::createMeshFromResource(
@@ -219,26 +254,16 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
       } else {
         throw std::invalid_argument("Unsupported collision geometry");
       }
-      if (geometry->type != urdf::Geometry::MESH) {
-        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
-          x <= 0.0 || y <= 0.0 || z <= 0.0)
-        {
-          throw std::invalid_argument("Collision dimensions must be positive and finite");
-        }
-        // Bounding prisms conservatively contain curved primitives at every orientation.
-        for (const double sx : {-x, x}) {
-          for (const double sy : {-y, y}) {
-            for (const double sz : {-z, z}) {
-              output.vertices.push_back(origin * tf2::Vector3(sx, sy, sz));
-            }
-          }
-        }
-      }
       // Preserve element boundaries while sharing one transform per link.
       element_ends.push_back(vertex_count + output.vertices.size());
     }
     vertex_count += output.vertices.size();
-    if (!output.vertices.empty()) {
+    // Projection emits all 3D vertices first, then one XY ring per sphere.
+    for (std::size_t i = 0; i < output.spheres.size(); ++i) {
+      vertex_count += unit_ring_.size();
+      element_ends.push_back(vertex_count);
+    }
+    if (!output.vertices.empty() || !output.spheres.empty()) {
       collisions.push_back(std::move(output));
     }
   }
@@ -308,6 +333,13 @@ void FootprintNode<NodeT>::update()
       for (const auto & vertex : collision.vertices) {
         const auto p = transform * vertex;
         points.push_back({p.x(), p.y()});
+      }
+      // A rotating sphere has the same silhouette. Only its center follows TF.
+      for (const auto & sphere : collision.spheres) {
+        const auto center = transform * sphere.center;
+        for (const auto & p : unit_ring_) {
+          points.push_back({center.x() + sphere.radius * p.x, center.y() + sphere.radius * p.y});
+        }
       }
     }
     std::vector<Point> outline;

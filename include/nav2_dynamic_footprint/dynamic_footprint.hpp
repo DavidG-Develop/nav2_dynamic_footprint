@@ -34,10 +34,16 @@ protected:
   void cleanup_runtime();
 
 private:
+  struct Sphere
+  {
+    tf2::Vector3 center;
+    double radius;
+  };
   struct Collision
   {
     std::string frame;
     std::vector<tf2::Vector3> vertices;
+    std::vector<Sphere> spheres;
   };
   template<typename MessageT>
   using Publisher = std::conditional_t<
@@ -62,6 +68,7 @@ private:
   double publish_rate_{10.0};
   double max_transform_age_{0.5};
   double footprint_padding_{0.0};
+  std::vector<Point> unit_ring_;
   std::vector<Collision> collisions_;
   std::vector<std::size_t> element_ends_;
   std::vector<Point> projected_points_;

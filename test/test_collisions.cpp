@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <string>
@@ -26,13 +27,9 @@ protected:
     return result;
   }
 
-  void expectBounds(
-    const std::string & geometry, const std::string & origin,
-    double min_x, double max_x, double min_y, double max_y)
+  geometry_msgs::msg::Polygon::ConstSharedPtr project(const rclcpp::NodeOptions & config)
   {
-    auto node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(
-      options(
-        "<collision>" + origin + "<geometry>" + geometry + "</geometry></collision>"));
+    auto node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(config);
     auto observer = std::make_shared<rclcpp::Node>("collision_observer");
     geometry_msgs::msg::Polygon::ConstSharedPtr received;
     auto subscription = observer->create_subscription<geometry_msgs::msg::Polygon>(
@@ -46,6 +43,15 @@ protected:
     while (!received && std::chrono::steady_clock::now() < deadline) {
       executor.spin_once(20ms);
     }
+    return received;
+  }
+
+  void expectBounds(
+    const std::string & geometry, const std::string & origin,
+    double min_x, double max_x, double min_y, double max_y)
+  {
+    const auto received = project(
+      options("<collision>" + origin + "<geometry>" + geometry + "</geometry></collision>"));
     ASSERT_TRUE(received);
     double x0 = std::numeric_limits<double>::infinity(), y0 = x0;
     double x1 = -x0, y1 = -y0;
@@ -77,6 +83,54 @@ TEST_F(Collisions, CurvedPrimitivesConservativelyBounded)
   expectBounds(
     "<cylinder radius='1' length='4'/>",
     "<origin rpy='1.5707963267948966 0 0'/>", -1, 1, -2, 2);
+}
+
+// Each edge must enclose the exact support of a sphere or a tilted finite cylinder.
+TEST_F(Collisions, CurvedOutlinesEncloseTheAnalyticProjection)
+{
+  for (const bool sphere : {true, false}) {
+    const std::string shape = sphere ? "<sphere radius='1'/>" : "<cylinder radius='1' length='4'/>";
+    auto config = options(
+      "<collision><origin xyz='1 2 0' rpy='0 0.7 0.4'/><geometry>" + shape +
+      "</geometry></collision>");
+    config.append_parameter_override("primitive_segments", 12);
+    const auto polygon = project(config);
+    ASSERT_TRUE(polygon);
+    const auto & points = polygon->points;
+    ASSERT_GE(points.size(), 12u);
+    if (sphere) {
+      EXPECT_EQ(points.size(), 12u);
+      EXPECT_NEAR(points.front().x, 0.0, 1e-6);
+    }
+    for (size_t i = 0; i < points.size(); ++i) {
+      const auto & a = points[i];
+      const auto & b = points[(i + 1) % points.size()];
+      const double dx = b.x - a.x, dy = b.y - a.y;
+      const double length = std::hypot(dx, dy);
+      ASSERT_GT(length, 0.0);
+      const double nx = dy / length, ny = -dx / length;
+      const double axis = std::sin(0.7) * (nx * std::cos(0.4) + ny * std::sin(0.4));
+      const double support = sphere ? 1.0 : 2 * std::abs(axis) + std::sqrt(1 - axis * axis);
+      const double excess = nx * (a.x - 1) + ny * (a.y - 2) - support;
+      EXPECT_GE(excess, -1e-6);
+      EXPECT_LE(excess, sphere ? 1e-6 : 0.035277);
+    }
+  }
+}
+
+// Reject invalid segment counts and keep the precomputed resolution fixed at runtime.
+TEST_F(Collisions, PrimitiveSegmentsAreValidatedAndReadOnly)
+{
+  using nav2_dynamic_footprint::DynamicFootprint;
+  const auto config = options("<collision><geometry><sphere radius='1'/></geometry></collision>");
+  for (int count : {2, 1025}) {
+    auto invalid = config;
+    invalid.append_parameter_override("primitive_segments", count);
+    EXPECT_THROW(std::make_shared<DynamicFootprint>(invalid), std::invalid_argument);
+  }
+  auto node = std::make_shared<DynamicFootprint>(config);
+  EXPECT_EQ(node->get_parameter("primitive_segments").as_int(), 16);
+  EXPECT_FALSE(node->set_parameter(rclcpp::Parameter("primitive_segments", 8)).successful);
 }
 
 // Load a mesh resource and verify that scale and collision origin affect its bounds.

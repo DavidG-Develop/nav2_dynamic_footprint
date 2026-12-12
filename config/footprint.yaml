@@ -7,6 +7,8 @@ dynamic_footprint:
     footprint_topic: dynamic_footprint
     # Enable PolygonStamped; configure Nav2 to accept stamped footprints.
     use_stamped_polygon: false
+    # Sides of circumscribed sphere and cylinder outlines (3–1024, startup only).
+    primitive_segments: 16
     # Runtime tuning; other package parameters above are read-only.
     # Default to a convex hull. Enable to preserve gaps between connected collision shapes.
     # Nav2 footprint clearing can erase obstacles in these gaps.
