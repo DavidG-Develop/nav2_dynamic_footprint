@@ -3,7 +3,9 @@
 A C++17 ROS 2 component and standalone node that publish a dynamic Nav2 footprint
 from URDF collision geometry and TF supplied by `robot_state_publisher`.
 
-![Dynamic footprint following robot motion](docs/demo.gif)
+<p align="center">
+  <img src="docs/demo.gif" width="640" alt="Dynamic footprint following arm motion on a dual-arm robot in RViz">
+</p>
 
 ## Distribution support
 
