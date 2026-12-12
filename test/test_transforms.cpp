@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -179,7 +180,8 @@ TEST_F(Transforms, ConcaveOutlineFollowsMovingLinksAndRecoversFromFallback)
       const auto & points = footprints.back()->polygon.points;
       return std::any_of(
         points.begin(), points.end(), [](const auto & point) {
-          return point.x == 0.5f && point.y == 0.25f;
+          // Allow sub-micrometre rounding at the union intersection.
+          return std::hypot(point.x - 0.5, point.y - 0.25) < 1e-6;
         });
     };
   send_arms(0.75);

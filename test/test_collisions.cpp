@@ -249,7 +249,10 @@ TEST_F(Collisions, RetainedTopicDescriptionAndUpdates)
   publisher->publish(description);
   ASSERT_TRUE(wait([&]() {return max_x() == 2.5;}));
   const auto & points = received->points;
-  const auto has_corner = [](const auto & p) {return p.x == 1.0f && p.y == 0.25f;};
+  // Boost.Geometry can round intersection coordinates differently across versions.
+  const auto has_corner = [](const auto & p) {
+      return std::hypot(p.x - 1.0, p.y - 0.25) < 1e-6;
+    };
   EXPECT_TRUE(std::any_of(points.begin(), points.end(), has_corner));
   description.data = xml("2 1 1");
   publisher->publish(description);
