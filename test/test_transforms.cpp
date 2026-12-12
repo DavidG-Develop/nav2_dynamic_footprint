@@ -163,3 +163,43 @@ TEST_F(Transforms, RequiresOverlappingTransformHistories)
   EXPECT_EQ(rclcpp::Time(footprints.back()->header.stamp), right_stamp);
   expect_x_bounds(-4.5, 3.5);
 }
+
+// Toggle the gap at runtime and keep both arms covered when they separate from the base.
+TEST_F(Transforms, ConcaveOutlineFollowsMovingLinksAndRecoversFromFallback)
+{
+  const auto send_arms = [this](double x) {
+      const auto stamp = test_node->now();
+      auto left = make_transform("left", x, stamp);
+      auto right = make_transform("right", x, stamp);
+      left.transform.translation.y = 0.75;
+      right.transform.translation.y = -0.75;
+      tf_broadcaster.sendTransform({left, right});
+    };
+  const auto has_gap = [this]() {
+      const auto & points = footprints.back()->polygon.points;
+      return std::any_of(
+        points.begin(), points.end(), [](const auto & point) {
+          return point.x == 0.5f && point.y == 0.25f;
+        });
+    };
+  send_arms(0.75);
+  ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
+  EXPECT_FALSE(has_gap());
+  const rclcpp::Parameter enable("enable_concave", true);
+  ASSERT_TRUE(footprint_node->set_parameter(enable).successful);
+  ASSERT_TRUE(wait_until(has_gap));
+
+  send_arms(3.0);
+  const auto spans_arms = [this]() {
+      const auto & points = footprints.back()->polygon.points;
+      return std::count_if(
+        points.begin(), points.end(), [](const auto & p) {return p.x == 3.5f;}) == 2;
+    };
+  ASSERT_TRUE(wait_until(spans_arms));
+  EXPECT_FALSE(has_gap());
+  send_arms(0.75);
+  ASSERT_TRUE(wait_until(has_gap));
+  const rclcpp::Parameter disable("enable_concave", false);
+  ASSERT_TRUE(footprint_node->set_parameter(disable).successful);
+  EXPECT_TRUE(wait_until([&has_gap]() {return !has_gap();}));
+}

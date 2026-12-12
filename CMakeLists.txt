@@ -24,10 +24,11 @@ find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(urdf REQUIRED)
 find_package(geometric_shapes REQUIRED)
+find_package(Boost REQUIRED)
 find_package(Qhull CONFIG REQUIRED)
 
-add_library(footprint_geometry SHARED src/geometry.cpp src/mesh_geometry.cpp)
-target_link_libraries(footprint_geometry PRIVATE Qhull::qhull_r)
+add_library(footprint_geometry SHARED src/geometry.cpp src/mesh_geometry.cpp src/concave.cpp)
+target_link_libraries(footprint_geometry PRIVATE Qhull::qhull_r Boost::headers)
 target_include_directories(footprint_geometry PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)

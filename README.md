@@ -49,12 +49,14 @@ robot_description_topic | robot_description
 base_frame | base_link
 footprint_topic | dynamic_footprint
 use_stamped_polygon | false
+enable_concave | false
 publish_rate | 10.0 Hz
 max_transform_age | 0.5 s
 footprint_padding | 0.0 m
 
-`publish_rate`, `max_transform_age`, and `footprint_padding` can be changed at runtime; invalid changes
-are rejected. Frame, topic, message type, and description-source parameters are read-only.
+You can change `enable_concave`, `publish_rate`, `max_transform_age`, and
+`footprint_padding` at runtime. Frame, topic, message type, and description-source
+parameters are read-only.
 See [example configuration](config/footprint.yaml).
 
 ```bash
@@ -65,9 +67,23 @@ ros2 param set /dynamic_footprint footprint_padding 0.05
 The public `convex_hull(std::vector<Point>)` API returns a counterclockwise hull
 and rejects non-finite or degenerate input.
 
-All collision geometry contributes to a convex XY envelope. Meshes cache 3D hull
-vertices when loaded; boxes, spheres, and cylinders use bounding prisms. Missing or stale
-TF withholds the entire update; Nav2 retains its previous footprint. Logs report
+The footprint is convex by default. Launch with `enable_concave:=true` to preserve
+gaps between arms. The node merges the padded convex hulls of individual URDF
+collision elements, fills holes, and falls back to one convex hull if the result
+is disconnected or invalid.
+**Nav2 footprint clearing can erase obstacles in concave gaps.**
+
+| Convex (default) | Concave (`enable_concave:=true`) |
+|:---:|:---:|
+| ![Top-down RViz view with the convex footprint spanning both arm tips](docs/convex.png) | ![Same pose with the concave footprint following each arm and leaving the gap open](docs/concave.png) |
+
+***Performance notice** Footprint padding added negligible overhead in our benchmarks.
+Concave mode requires additional polygon union operations and may noticeably
+increase CPU usage depending on robot geometry and configuration.*
+
+Meshes cache 3D hull vertices when loaded. Boxes, spheres, and cylinders use
+bounding prisms. Missing or stale TF withholds the entire update. Nav2 retains
+its previous footprint. Logs report
 startup waiting, persistent failures, publishing interruptions, and recovery.
 
 `footprint_padding` offsets each hull edge outward in metres, with conservative

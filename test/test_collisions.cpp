@@ -123,6 +123,7 @@ TEST_F(Collisions, RetainedTopicDescriptionAndUpdates)
   topic_options.parameter_overrides(
   {
     rclcpp::Parameter("robot_description_topic", "test_description"),
+    rclcpp::Parameter("enable_concave", true),
     rclcpp::Parameter("footprint_topic", "test_topic_footprint")});
   auto node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(topic_options);
   geometry_msgs::msg::Polygon::ConstSharedPtr received;
@@ -185,9 +186,21 @@ TEST_F(Collisions, RetainedTopicDescriptionAndUpdates)
   description.data = mesh_xml("4 2 3", "5 0 0");
   publisher->publish(description);
   ASSERT_TRUE(wait([&]() {return max_x() == 9.0;}));
+  // Reload two overlapping elements on the same link, then return to a single box.
+  description.data =
+    "<robot name='test'><link name='base_link'>"
+    "<collision><geometry><box size='2 1 1'/></geometry></collision>"
+    "<collision><origin xyz='1.5 0 0'/><geometry><box size='2 0.5 1'/></geometry></collision>"
+    "</link></robot>";
+  publisher->publish(description);
+  ASSERT_TRUE(wait([&]() {return max_x() == 2.5;}));
+  const auto & points = received->points;
+  const auto has_corner = [](const auto & p) {return p.x == 1.0f && p.y == 0.25f;};
+  EXPECT_TRUE(std::any_of(points.begin(), points.end(), has_corner));
   description.data = xml("2 1 1");
   publisher->publish(description);
   ASSERT_TRUE(wait([&]() {return max_x() == 1.0;}));
+  EXPECT_EQ(received->points.size(), 4u);
 }
 
 // Use explicit URDF parameters without subscribing to the description topic.

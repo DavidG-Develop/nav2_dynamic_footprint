@@ -55,12 +55,15 @@ private:
   bool publication_blocked_{false};
   std::chrono::steady_clock::time_point blocked_since_;
   std::chrono::steady_clock::time_point next_warning_;
+  bool enable_concave_{false};
+  bool using_convex_fallback_{false};
   bool use_stamped_polygon_{false};
   std::string base_frame_;
   double publish_rate_{10.0};
   double max_transform_age_{0.5};
   double footprint_padding_{0.0};
   std::vector<Collision> collisions_;
+  std::vector<std::size_t> element_ends_;
   std::vector<Point> projected_points_;
   std::vector<Point> hull_;
   std::vector<Point> padded_hull_;

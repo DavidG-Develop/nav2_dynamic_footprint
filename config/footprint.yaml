@@ -8,6 +8,9 @@ dynamic_footprint:
     # Enable PolygonStamped; configure Nav2 to accept stamped footprints.
     use_stamped_polygon: false
     # Runtime tuning; other package parameters above are read-only.
+    # Default to a convex hull. Enable to preserve gaps between connected collision shapes.
+    # Nav2 footprint clearing can erase obstacles in these gaps.
+    enable_concave: false
     publish_rate: 10.0
     max_transform_age: 0.5
     # Outward edge offset in metres; set Nav2 costmap padding to 0.0 to avoid adding it again.

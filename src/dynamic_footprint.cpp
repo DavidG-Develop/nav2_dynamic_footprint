@@ -48,6 +48,7 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
     "robot_description_topic", "robot_description", startup);
   this->template declare_parameter<std::string>("footprint_topic", "/dynamic_footprint", startup);
   this->template declare_parameter<bool>("use_stamped_polygon", false, startup);
+  this->template declare_parameter<bool>("enable_concave", false);
   this->template declare_parameter<double>("publish_rate", 10.0);
   this->template declare_parameter<double>("max_transform_age", 0.5);
   this->template declare_parameter<double>("footprint_padding", 0.0);
@@ -87,7 +88,7 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
       const auto tuning_changed = [](const auto & parameters) {
         return std::any_of(
           parameters.begin(), parameters.end(), [](const auto & parameter) {
-            if (parameter.name == "footprint_padding") {
+            if (parameter.name == "footprint_padding" || parameter.name == "enable_concave") {
               return true;
             }
             return parameter.name == "publish_rate" || parameter.name == "max_transform_age";
@@ -97,12 +98,13 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
         return;
       }
       const auto parameters = this->get_parameters(
-        {"publish_rate", "max_transform_age", "footprint_padding"});
+        {"publish_rate", "max_transform_age", "footprint_padding", "enable_concave"});
       std::lock_guard<std::recursive_mutex> lock(mutex_);
       const bool rate_changed = publish_rate_ != parameters[0].as_double();
       publish_rate_ = parameters[0].as_double();
       max_transform_age_ = parameters[1].as_double();
       footprint_padding_ = parameters[2].as_double();
+      enable_concave_ = parameters[3].as_bool();
       if (active_ && rate_changed) {
         reset_timer();
       }
@@ -117,6 +119,7 @@ void FootprintNode<NodeT>::configure_runtime()
   const auto description = this->get_parameter("robot_description").as_string();
   const auto description_topic = this->get_parameter("robot_description_topic").as_string();
   const auto topic = this->get_parameter("footprint_topic").as_string();
+  enable_concave_ = this->get_parameter("enable_concave").as_bool();
   use_stamped_polygon_ = this->get_parameter("use_stamped_polygon").as_bool();
   publish_rate_ = this->get_parameter("publish_rate").as_double();
   max_transform_age_ = this->get_parameter("max_transform_age").as_double();
@@ -147,6 +150,7 @@ void FootprintNode<NodeT>::configure_runtime()
           RCLCPP_INFO(this->get_logger(), "Loaded robot_description from topic");
         } catch (const std::exception & error) {
           collisions_.clear();
+          element_ends_.clear();
           RCLCPP_ERROR(
             this->get_logger(), "Footprint withheld: invalid robot_description: %s",
             error.what());
@@ -162,6 +166,8 @@ template<typename NodeT>
 void FootprintNode<NodeT>::load_description(const std::string & description)
 {
   std::vector<Collision> collisions;
+  std::vector<std::size_t> element_ends;
+  std::size_t vertex_count = 0;
   urdf::Model model;
   if (!model.initString(description) || !model.getLink(base_frame_)) {
     throw std::invalid_argument("robot_description must contain base_frame");
@@ -228,7 +234,10 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
           }
         }
       }
+      // Preserve element boundaries while sharing one transform per link.
+      element_ends.push_back(vertex_count + output.vertices.size());
     }
+    vertex_count += output.vertices.size();
     if (!output.vertices.empty()) {
       collisions.push_back(std::move(output));
     }
@@ -237,10 +246,7 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
     throw std::invalid_argument("URDF has no collision geometry");
   }
   collisions_ = std::move(collisions);
-  size_t vertex_count = 0;
-  for (const auto & collision : collisions_) {
-    vertex_count += collision.vertices.size();
-  }
+  element_ends_ = std::move(element_ends);
   projected_points_.reserve(vertex_count);
 }
 
@@ -304,11 +310,26 @@ void FootprintNode<NodeT>::update()
         points.push_back({p.x(), p.y()});
       }
     }
-    convex_hull(points, hull_);
-    const auto * footprint = &hull_;
-    if (footprint_padding_ > 0.0) {
-      pad_convex_polygon(hull_, footprint_padding_, padded_hull_);
-      footprint = &padded_hull_;
+    std::vector<Point> outline;
+    if (enable_concave_) {
+      outline = concave_outline(points, element_ends_, footprint_padding_);
+      if (outline.empty() && !using_convex_fallback_) {
+        RCLCPP_WARN(
+          this->get_logger(),
+          "Cannot form a single valid collision outline; using the convex footprint");
+      } else if (!outline.empty() && using_convex_fallback_) {
+        RCLCPP_INFO(this->get_logger(), "Collision outline restored; ending convex fallback");
+      }
+    }
+    using_convex_fallback_ = enable_concave_ && outline.empty();
+    const auto * footprint = &outline;
+    if (outline.empty()) {
+      convex_hull(points, hull_);
+      footprint = &hull_;
+      if (footprint_padding_ > 0.0) {
+        pad_convex_polygon(hull_, footprint_padding_, padded_hull_);
+        footprint = &padded_hull_;
+      }
     }
     geometry_msgs::msg::Polygon polygon;
     polygon.points.reserve(footprint->size());
@@ -397,6 +418,7 @@ void FootprintNode<NodeT>::activate_runtime()
     }
   }
   published_once_ = false;
+  using_convex_fallback_ = false;
   publication_blocked_ = false;
   active_ = true;
   reset_timer();
@@ -429,6 +451,7 @@ void FootprintNode<NodeT>::cleanup_runtime()
   publisher_.reset();
   stamped_publisher_.reset();
   collisions_.clear();
+  element_ends_.clear();
   std::vector<Point>().swap(projected_points_);
   std::vector<Point>().swap(hull_);
   std::vector<Point>().swap(padded_hull_);

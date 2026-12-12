@@ -138,3 +138,48 @@ TEST(Geometry, ReusableBuffersRejectAliasingAndRecoverAfterFailure)
   pad_convex_polygon(hull, 0.1, padded);
   EXPECT_EQ(padded.size(), 3u);
 }
+
+namespace
+{
+double signed_area(const std::vector<nav2_dynamic_footprint::Point> & polygon)
+{
+  double area = 0.0;
+  for (std::size_t i = 0; i < polygon.size(); ++i) {
+    const auto & a = polygon[i];
+    const auto & b = polygon[(i + 1) % polygon.size()];
+    area += a.x * b.y - a.y * b.x;
+  }
+  return area / 2.0;
+}
+}  // namespace
+
+// The base joins two separated arms. Padding shrinks the gap and a crossbar closes it.
+TEST(Geometry, ConcaveOutlinePreservesOpenGapsAndFillsHoles)
+{
+  using namespace nav2_dynamic_footprint;
+  std::vector<Point> points{
+    {0, 0}, {1, 0}, {1, 3}, {0, 3},
+    {2, 0}, {3, 0}, {3, 3}, {2, 3},
+    {0, 0}, {3, 0}, {3, 1}, {0, 1}};
+  const std::vector<std::size_t> ends{4, 8, 12};
+  const auto outline = concave_outline(points, ends, 0.0);
+  ASSERT_FALSE(outline.empty());
+  EXPECT_TRUE(outline.front().x != outline.back().x || outline.front().y != outline.back().y);
+  EXPECT_NEAR(signed_area(outline), 7.0, 1e-5);
+  EXPECT_NEAR(signed_area(concave_outline(points, ends, 0.25)), 11.25, 1e-5);
+  points.insert(points.end(), {{0, 2}, {3, 2}, {3, 3}, {0, 3}});
+  const auto closed = concave_outline(points, {4, 8, 12, 16}, 0.0);
+  EXPECT_NEAR(signed_area(closed), 9.0, 1e-5);
+}
+
+// Never silently drop a disconnected collision or an edge-on mesh.
+TEST(Geometry, ConcaveOutlineRequestsFallbackForSeparateOrDegenerateElements)
+{
+  using namespace nav2_dynamic_footprint;
+  const std::vector<Point> points{{0, 0}, {1, 0}, {0, 1}, {2, 0}, {3, 0}, {2, 1}};
+  EXPECT_TRUE(concave_outline(points, {3, 6}, 0.0).empty());
+  EXPECT_TRUE(concave_outline(points, {4, 6}, 0.0).empty());
+  EXPECT_THROW(concave_outline(points, {3, 5}, 0.0), std::invalid_argument);
+  EXPECT_THROW(concave_outline(points, {7, 6}, 0.0), std::invalid_argument);
+  EXPECT_THROW(concave_outline(points, {3, 6}, -0.1), std::invalid_argument);
+}

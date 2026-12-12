@@ -1,4 +1,5 @@
 """Exercise every launch mode, including loading into an existing container."""
+import math
 from pathlib import Path
 import tempfile
 import time
@@ -31,8 +32,13 @@ MODES = [
 def generate_test_description():
     temporary = tempfile.TemporaryDirectory(prefix='footprint-launch-test-')
     urdf = Path(temporary.name) / 'robot.urdf'
-    urdf.write_text("<robot name='test'><link name='base_link'><collision><geometry>"
-                    "<box size='2 1 1'/></geometry></collision></link></robot>")
+    base = "<collision><geometry><box size='2 1 1'/></geometry></collision>"
+    arms = ''.join(
+        f"<collision><origin xyz='0.8 {side * 0.8} 0' rpy='0 0 {side * math.pi / 4}'/>"
+        "<geometry><box size='2 0.2 0.2'/></geometry></collision>" for side in (-1, 1))
+    dual_arm_urdf = Path(temporary.name) / 'dual_arm.urdf'
+    for path, collisions in [(urdf, base), (dual_arm_urdf, base + arms)]:
+        path.write_text(f"<robot name='test'><link name='base_link'>{collisions}</link></robot>")
     launch_file = Path(__file__).resolve().parents[1] / 'launch' / 'dynamic_footprint.launch.py'
     actions = [ComposableNodeContainer(
         package='rclcpp_components', executable='component_container',
@@ -45,7 +51,9 @@ def generate_test_description():
                 'use_composition': str(composed).lower(),
                 'use_stamped_polygon': str(lifecycle or composed).lower(),
                 'container_name': '/shared_container' if existing else '',
-                'urdf': str(urdf), 'footprint_topic': 'footprint',
+                'urdf': str(dual_arm_urdf if existing else urdf),
+                'enable_concave': str(existing).lower(),
+                'footprint_topic': 'footprint',
                 'footprint_padding': '0.05',
             }.items()))
     return LaunchDescription(actions + [launch_testing.actions.ReadyToTest()]), {
@@ -106,11 +114,22 @@ class TestModes(unittest.TestCase):
                 self.assertNotIn(name, messages)
                 transition(clients[name], 3)  # Activate.
             self.assertTrue(wait(lambda: len(messages) == len(MODES)))
-            for msg in messages.values():
+            for name, _, _, existing in MODES:
+                msg = messages[name]
                 if isinstance(msg, PolygonStamped):
                     self.assertEqual(msg.header.frame_id, 'base_link')
                     self.assertGreater(msg.header.stamp.sec, 0)
                     msg = msg.polygon
+                if existing:
+                    # Both padded arms meet the front of the base at the edges of the gap.
+                    inner_x = 0.55 + 0.15 * math.sqrt(2)
+                    for side in (-1, 1):
+                        self.assertTrue(any(
+                            abs(p.x - inner_x) < 1e-5 and abs(p.y - side * 0.55) < 1e-5
+                            for p in msg.points))
+                    self.assertAlmostEqual(max(p.x for p in msg.points),
+                                           0.8 + 1.2 / math.sqrt(2), places=5)
+                    continue
                 self.assertEqual(len(msg.points), 4)
                 self.assertAlmostEqual(max(p.x for p in msg.points), 1.05, places=6)
                 self.assertAlmostEqual(max(p.y for p in msg.points), 0.55, places=6)

@@ -23,6 +23,7 @@ def start(context):
         'footprint_topic': argument('footprint_topic'),
         'use_sim_time': argument('use_sim_time') == 'true',
         'use_stamped_polygon': argument('use_stamped_polygon') == 'true',
+        'enable_concave': argument('enable_concave') == 'true',
         'footprint_padding': float(argument('footprint_padding')),
     }]
     if argument('use_composition') == 'false':
@@ -57,6 +58,7 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument(
             'use_stamped_polygon', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('enable_concave', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('urdf', default_value=''),
         DeclareLaunchArgument('robot_description_topic', default_value='robot_description'),
         DeclareLaunchArgument('base_frame', default_value='base_link'),
