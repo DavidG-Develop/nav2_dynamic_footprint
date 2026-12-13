@@ -41,6 +41,55 @@ std::vector<MeshVertex> load_mesh_vertices(const urdf::Mesh & mesh)
   return reduce_mesh_vertices(std::move(vertices));
 }
 
+// Bound the link-local vertices after mesh scaling and collision origin transforms.
+std::vector<tf2::Vector3> bounding_box(const std::vector<tf2::Vector3> & vertices)
+{
+  if (vertices.size() <= 8) {
+    return {};
+  }
+  auto low = vertices.front();
+  auto high = low;
+  for (const auto & vertex : vertices) {
+    if (!std::isfinite(vertex.x()) || !std::isfinite(vertex.y()) || !std::isfinite(vertex.z())) {
+      return {};
+    }
+    low.setMin(vertex);
+    high.setMax(vertex);
+  }
+  std::vector<tf2::Vector3> corners;
+  corners.reserve(8);
+  for (const double x : {low.x(), high.x()}) {
+    for (const double y : {low.y(), high.y()}) {
+      for (const double z : {low.z(), high.z()}) {
+        corners.emplace_back(x, y, z);
+      }
+    }
+  }
+  return corners;
+}
+
+// The projected box lies inside the convex hull if every corner is left of every CCW edge.
+bool box_inside_hull(
+  const std::vector<tf2::Vector3> & corners, const tf2::Transform & transform,
+  const std::vector<Point> & hull)
+{
+  for (const auto & corner : corners) {
+    const auto p = transform * corner;
+    auto a = hull.back();
+    for (const auto & b : hull) {
+      const double dx = b.x - a.x;
+      const double dy = b.y - a.y;
+      const double cross = dx * (p.y() - a.y) - dy * (p.x() - a.x);
+      // Keep boundary and numerically uncertain cases on the full projection path.
+      if (!(cross > 1e-9 * (std::abs(dx) + std::abs(dy)))) {
+        return false;
+      }
+      a = b;
+    }
+  }
+  return true;
+}
+
 void check_dimension(double value)
 {
   if (!std::isfinite(value) || value <= 0.0) {
@@ -286,6 +335,9 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
       // Preserve element boundaries while sharing one transform per link.
       output.element_ends.push_back(output.vertices.size());
     }
+    if (!output.fixed) {
+      output.box_corners = bounding_box(output.vertices);
+    }
     vertex_count += output.vertices.size();
     // Projection emits all 3D vertices first, then one XY ring per sphere.
     for (std::size_t i = 0; i < output.spheres.size(); ++i) {
@@ -382,9 +434,15 @@ void FootprintNode<NodeT>::update()
           ends.push_back(projected.size() + end);
         }
       }
-      for (const auto & vertex : collision.vertices) {
-        const auto p = transform * vertex;
-        projected.push_back({p.x(), p.y()});
+      // Each descendant has its own base-relative TF. Never cull an entire subtree.
+      const bool enclosed = !enable_concave_ && !rebuild && fixed.has_hull &&
+        !collision.box_corners.empty() &&
+        box_inside_hull(collision.box_corners, transform, fixed.hull);
+      if (!enclosed) {
+        for (const auto & vertex : collision.vertices) {
+          const auto p = transform * vertex;
+          projected.push_back({p.x(), p.y()});
+        }
       }
       // A rotating sphere has the same silhouette. Only its center follows TF.
       for (const auto & sphere : collision.spheres) {
@@ -402,6 +460,7 @@ void FootprintNode<NodeT>::update()
         }
         try {
           fixed.hull = convex_hull(fixed_points);
+          fixed.has_hull = true;
         } catch (const std::invalid_argument &) {
           // A line or point can still contribute to the combined hull.
           fixed.hull = std::move(fixed_points);

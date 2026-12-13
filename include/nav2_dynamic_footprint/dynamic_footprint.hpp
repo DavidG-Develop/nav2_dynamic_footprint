@@ -48,6 +48,7 @@ private:
     geometry_msgs::msg::Transform static_transform;
     std::vector<std::size_t> element_ends;
     std::vector<tf2::Vector3> vertices;
+    std::vector<tf2::Vector3> box_corners;
     std::vector<Sphere> spheres;
   };
   template<typename MessageT>
@@ -77,6 +78,7 @@ private:
   struct FixedGeometry
   {
     bool valid{false};
+    bool has_hull{false};
     bool concave{false};
     double padding{0.0};
     std::vector<Point> hull;

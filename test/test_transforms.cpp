@@ -34,8 +34,13 @@ protected:
         "<parent link='base_link'/>"
         "<child link='" + link_name + "'/></joint>";
     }
+    start_robot(urdf + "</robot>");
+  }
+
+  void start_robot(const std::string & urdf)
+  {
     rclcpp::NodeOptions options;
-    options.append_parameter_override("robot_description", urdf + "</robot>");
+    options.append_parameter_override("robot_description", urdf);
     options.append_parameter_override("use_stamped_polygon", true);
     options.append_parameter_override("max_transform_age", 30.0);
     options.append_parameter_override("publish_rate", 20.0);
@@ -230,4 +235,65 @@ TEST_F(FixedTransforms, ReprojectsAfterStaticTransformReplacement)
     };
   ASSERT_TRUE(wait_until(updated));
   expect_x_bounds(-2.5, 5.5);
+}
+
+class TiltingSensor : public Transforms
+{
+protected:
+  void SetUp() override
+  {
+    start_robot(
+      R"(
+      <robot name="ptu">
+        <link name="base_link">
+          <collision><geometry><box size="2 2 1"/></geometry></collision>
+        </link>
+        <link name="tilt">
+          <collision><geometry><cylinder radius="0.1" length="0.2"/></geometry></collision>
+        </link>
+        <joint name="pivot" type="continuous">
+          <parent link="base_link"/><child link="tilt"/><axis xyz="0 1 0"/>
+        </joint>
+        <link name="sensor">
+          <collision><origin xyz="0 0 1"/>
+            <geometry><cylinder radius="0.1" length="2"/></geometry>
+          </collision>
+        </link>
+        <joint name="mount" type="fixed">
+          <parent link="tilt"/><child link="sensor"/>
+        </joint>
+      </robot>)");
+  }
+
+  void tilt_sensor(bool horizontal, double expected_max_x)
+  {
+    const auto stamp = test_node->now();
+    auto tilt = make_transform("tilt", 0, stamp);
+    if (horizontal) {
+      tilt.transform.rotation.y = std::sqrt(0.5);
+      tilt.transform.rotation.w = std::sqrt(0.5);
+    }
+    tf_broadcaster.sendTransform(tilt);
+    const auto received = [this, stamp]() {
+        return !footprints.empty() && rclcpp::Time(footprints.back()->header.stamp) == stamp;
+      };
+    ASSERT_TRUE(wait_until(received));
+    const auto & points = footprints.back()->polygon.points;
+    ASSERT_FALSE(points.empty());
+    const auto tip = std::max_element(
+      points.begin(), points.end(), [](const auto & a, const auto & b) {return a.x < b.x;});
+    EXPECT_NEAR(tip->x, expected_max_x, 1e-6);
+  }
+};
+
+// The pivot stays enclosed while its fixed child swings out of the base and back.
+TEST_F(TiltingSensor, ChecksDescendantBoundsIndependentlyOnEveryUpdate)
+{
+  auto mount = make_transform("sensor", 0, test_node->now());
+  mount.header.frame_id = "tilt";
+  static_tf_broadcaster.sendTransform(mount);
+  tilt_sensor(false, 1.0);
+  tilt_sensor(false, 1.0);
+  tilt_sensor(true, 2.0);
+  tilt_sensor(false, 1.0);
 }
