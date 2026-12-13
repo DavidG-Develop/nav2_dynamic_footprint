@@ -10,6 +10,7 @@
 
 #include "bondcpp/bond.hpp"
 #include "geometry_msgs/msg/polygon.hpp"
+#include "geometry_msgs/msg/transform.hpp"
 #include "geometry_msgs/msg/polygon_stamped.hpp"
 #include "nav2_dynamic_footprint/geometry.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -42,6 +43,10 @@ private:
   struct Collision
   {
     std::string frame;
+    bool fixed{false};
+    bool cacheable{false};
+    geometry_msgs::msg::Transform static_transform;
+    std::vector<std::size_t> element_ends;
     std::vector<tf2::Vector3> vertices;
     std::vector<Sphere> spheres;
   };
@@ -69,6 +74,15 @@ private:
   double max_transform_age_{0.5};
   double footprint_padding_{0.0};
   std::vector<Point> unit_ring_;
+  struct FixedGeometry
+  {
+    bool valid{false};
+    bool concave{false};
+    double padding{0.0};
+    std::vector<Point> hull;
+    std::shared_ptr<const PreparedUnion> outline;
+  };
+  FixedGeometry fixed_geometry_;
   std::vector<Collision> collisions_;
   std::vector<std::size_t> element_ends_;
   std::vector<Point> projected_points_;

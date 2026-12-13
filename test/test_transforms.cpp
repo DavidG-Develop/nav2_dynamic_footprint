@@ -21,14 +21,17 @@ protected:
   static void SetUpTestSuite() {rclcpp::init(0, nullptr);}
   static void TearDownTestSuite() {rclcpp::shutdown();}
 
-  void SetUp() override
+  void SetUp() override {setup_robot("continuous");}
+
+  void setup_robot(const std::string & joint_type)
   {
     const std::string box_collision =
       "<collision><geometry><box size='1 1 1'/></geometry></collision>";
     std::string urdf = "<robot name='test'><link name='base_link'>" + box_collision + "</link>";
     for (const std::string link_name : {"left", "right"}) {
       urdf += "<link name='" + link_name + "'>" + box_collision + "</link>"
-        "<joint name='joint_" + link_name + "' type='continuous'><parent link='base_link'/>"
+        "<joint name='joint_" + link_name + "' type='" + joint_type + "'>"
+        "<parent link='base_link'/>"
         "<child link='" + link_name + "'/></joint>";
     }
     rclcpp::NodeOptions options;
@@ -204,4 +207,27 @@ TEST_F(Transforms, ConcaveOutlineFollowsMovingLinksAndRecoversFromFallback)
   const rclcpp::Parameter disable("enable_concave", false);
   ASSERT_TRUE(footprint_node->set_parameter(disable).successful);
   EXPECT_TRUE(wait_until([&has_gap]() {return !has_gap();}));
+}
+
+class FixedTransforms : public Transforms
+{
+protected:
+  void SetUp() override {setup_robot("fixed");}
+};
+
+// A replacement static transform must invalidate the fixed projection.
+TEST_F(FixedTransforms, ReprojectsAfterStaticTransformReplacement)
+{
+  const auto stamp = test_node->now();
+  static_tf_broadcaster.sendTransform(
+    {make_transform("left", -2, stamp), make_transform("right", 3, stamp)});
+  ASSERT_TRUE(wait_until([this]() {return footprints.size() >= 2;}));
+  expect_x_bounds(-2.5, 3.5);
+  static_tf_broadcaster.sendTransform(make_transform("right", 5, test_node->now()));
+  const auto updated = [this]() {
+      const auto & points = footprints.back()->polygon.points;
+      return std::any_of(points.begin(), points.end(), [](const auto & p) {return p.x > 5;});
+    };
+  ASSERT_TRUE(wait_until(updated));
+  expect_x_bounds(-2.5, 5.5);
 }

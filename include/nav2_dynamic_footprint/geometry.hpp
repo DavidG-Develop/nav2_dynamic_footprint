@@ -2,6 +2,7 @@
 #define NAV2_DYNAMIC_FOOTPRINT__GEOMETRY_HPP_
 
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 namespace nav2_dynamic_footprint
@@ -17,6 +18,14 @@ struct Point
 std::vector<Point> convex_hull(std::vector<Point> points);
 // Reuse storage; sorts and deduplicates points in place. Input and output must not alias.
 void convex_hull(std::vector<Point> & points, std::vector<Point> & hull);
+
+// Keep disconnected components and holes until moving elements have been added.
+struct PreparedUnion;
+std::shared_ptr<const PreparedUnion> prepare_union(
+  const std::vector<Point> & points, const std::vector<std::size_t> & element_ends, double padding);
+std::vector<Point> concave_outline(
+  const std::vector<Point> & points, const std::vector<std::size_t> & element_ends, double padding,
+  const PreparedUnion * fixed);
 
 // Union the padded convex projections of the individual collision elements.
 // Each end is an exclusive index in points. An empty result requests a global convex fallback.

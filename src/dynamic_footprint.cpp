@@ -187,6 +187,7 @@ void FootprintNode<NodeT>::configure_runtime()
           RCLCPP_INFO(this->get_logger(), "Loaded robot_description from topic");
         } catch (const std::exception & error) {
           collisions_.clear();
+          fixed_geometry_ = {};
           element_ends_.clear();
           RCLCPP_ERROR(
             this->get_logger(), "Footprint withheld: invalid robot_description: %s",
@@ -206,15 +207,24 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
   using MeshKey = std::tuple<std::string, double, double, double>;
   std::map<MeshKey, std::vector<MeshVertex>> mesh_cache;
   std::vector<Collision> collisions;
-  std::vector<std::size_t> element_ends;
   std::size_t vertex_count = 0;
   urdf::Model model;
   if (!model.initString(description) || !model.getLink(base_frame_)) {
     throw std::invalid_argument("robot_description must contain base_frame");
   }
+  // Fixed siblings share a root, while a fixed tool on a moving arm has a different root.
+  const auto fixed_root = [](urdf::LinkConstSharedPtr link) {
+      while (link->parent_joint && link->parent_joint->type == urdf::Joint::FIXED) {
+        link = link->getParent();
+      }
+      return link->name;
+    };
+  const auto base_root = fixed_root(model.getLink(base_frame_));
   for (const auto & entry : model.links_) {
     Collision output;
     output.frame = entry.first;
+    output.fixed = fixed_root(entry.second) == base_root;
+    output.cacheable = output.frame == base_frame_;
     for (const auto & collision : entry.second->collision_array) {
       const auto & pose = collision->origin;
       const tf2::Transform origin(
@@ -274,13 +284,13 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
         throw std::invalid_argument("Unsupported collision geometry");
       }
       // Preserve element boundaries while sharing one transform per link.
-      element_ends.push_back(vertex_count + output.vertices.size());
+      output.element_ends.push_back(output.vertices.size());
     }
     vertex_count += output.vertices.size();
     // Projection emits all 3D vertices first, then one XY ring per sphere.
     for (std::size_t i = 0; i < output.spheres.size(); ++i) {
       vertex_count += unit_ring_.size();
-      element_ends.push_back(vertex_count);
+      output.element_ends.push_back(output.vertices.size() + (i + 1) * unit_ring_.size());
     }
     if (!output.vertices.empty() || !output.spheres.empty()) {
       collisions.push_back(std::move(output));
@@ -290,7 +300,7 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
     throw std::invalid_argument("URDF has no collision geometry");
   }
   collisions_ = std::move(collisions);
-  element_ends_ = std::move(element_ends);
+  fixed_geometry_ = {};
   projected_points_.reserve(vertex_count);
 }
 
@@ -304,19 +314,31 @@ void FootprintNode<NodeT>::update()
   try {
     auto & points = projected_points_;
     points.clear();
+    element_ends_.clear();
+    auto & fixed = fixed_geometry_;
     // Query cached transforms directly; no timeout or dedicated listener thread is needed.
     const tf2::BufferCore & transforms = *buffer_;
     // A common timestamp prevents mixing independently moving links at different times.
     const auto stamp = this->now();
     auto query = stamp;
     bool dynamic_transform = false;
-    for (const auto & collision : collisions_) {
+    for (auto & collision : collisions_) {
       if (collision.frame == base_frame_) {
         continue;
       }
       const auto latest = transforms.lookupTransform(
         base_frame_, collision.frame, tf2::TimePointZero);
       const rclcpp::Time latest_stamp(latest.header.stamp, this->get_clock()->get_clock_type());
+      if (collision.fixed) {
+        const bool cacheable = latest_stamp.nanoseconds() == 0;
+        if (cacheable != collision.cacheable ||
+          (cacheable && latest.transform != collision.static_transform))
+        {
+          fixed.valid = false;
+          collision.cacheable = cacheable;
+          collision.static_transform = latest.transform;
+        }
+      }
       // TF returns zero for entirely static chains, which never expire.
       if (latest_stamp.nanoseconds() != 0) {
         const double age = (stamp - latest_stamp).seconds();
@@ -339,31 +361,59 @@ void FootprintNode<NodeT>::update()
       }
     }
     const auto query_time = tf2::TimePoint(std::chrono::nanoseconds(query.nanoseconds()));
+    const bool rebuild = !fixed.valid || fixed.concave != enable_concave_ ||
+      fixed.padding != footprint_padding_;
+    std::vector<Point> fixed_points;
+    std::vector<std::size_t> fixed_ends;
     for (const auto & collision : collisions_) {
-      tf2::Transform transform = tf2::Transform::getIdentity();
-      if (collision.frame != base_frame_) {
-        const auto msg = transforms.lookupTransform(base_frame_, collision.frame, query_time);
-        const auto & q = msg.transform.rotation;
-        const auto & t = msg.transform.translation;
-        transform = tf2::Transform(
-          tf2::Quaternion(q.x, q.y, q.z, q.w),
-          tf2::Vector3(t.x, t.y, t.z));
+      if (collision.cacheable && !rebuild) {
+        continue;
+      }
+      const auto pose = collision.cacheable ? collision.static_transform :
+        transforms.lookupTransform(base_frame_, collision.frame, query_time).transform;
+      const auto & q = pose.rotation;
+      const auto & t = pose.translation;
+      const tf2::Transform transform(
+        tf2::Quaternion(q.x, q.y, q.z, q.w), tf2::Vector3(t.x, t.y, t.z));
+      auto & projected = collision.cacheable ? fixed_points : points;
+      if (enable_concave_) {
+        auto & ends = collision.cacheable ? fixed_ends : element_ends_;
+        for (const auto end : collision.element_ends) {
+          ends.push_back(projected.size() + end);
+        }
       }
       for (const auto & vertex : collision.vertices) {
         const auto p = transform * vertex;
-        points.push_back({p.x(), p.y()});
+        projected.push_back({p.x(), p.y()});
       }
       // A rotating sphere has the same silhouette. Only its center follows TF.
       for (const auto & sphere : collision.spheres) {
         const auto center = transform * sphere.center;
         for (const auto & p : unit_ring_) {
-          points.push_back({center.x() + sphere.radius * p.x, center.y() + sphere.radius * p.y});
+          projected.push_back({center.x() + sphere.radius * p.x, center.y() + sphere.radius * p.y});
         }
       }
     }
+    if (rebuild) {
+      fixed = {};
+      if (!fixed_points.empty()) {
+        if (enable_concave_) {
+          fixed.outline = prepare_union(fixed_points, fixed_ends, footprint_padding_);
+        }
+        try {
+          fixed.hull = convex_hull(fixed_points);
+        } catch (const std::invalid_argument &) {
+          // A line or point can still contribute to the combined hull.
+          fixed.hull = std::move(fixed_points);
+        }
+      }
+      fixed.padding = footprint_padding_;
+      fixed.concave = enable_concave_;
+      fixed.valid = true;
+    }
     std::vector<Point> outline;
     if (enable_concave_) {
-      outline = concave_outline(points, element_ends_, footprint_padding_);
+      outline = concave_outline(points, element_ends_, footprint_padding_, fixed.outline.get());
       if (outline.empty() && !using_convex_fallback_) {
         RCLCPP_WARN(
           this->get_logger(),
@@ -375,6 +425,7 @@ void FootprintNode<NodeT>::update()
     using_convex_fallback_ = enable_concave_ && outline.empty();
     const auto * footprint = &outline;
     if (outline.empty()) {
+      points.insert(points.end(), fixed.hull.begin(), fixed.hull.end());
       convex_hull(points, hull_);
       footprint = &hull_;
       if (footprint_padding_ > 0.0) {
@@ -502,6 +553,7 @@ void FootprintNode<NodeT>::cleanup_runtime()
   publisher_.reset();
   stamped_publisher_.reset();
   collisions_.clear();
+  fixed_geometry_ = {};
   element_ends_.clear();
   std::vector<Point>().swap(projected_points_);
   std::vector<Point>().swap(hull_);

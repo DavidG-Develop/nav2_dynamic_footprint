@@ -14,17 +14,23 @@ namespace nav2_dynamic_footprint
 {
 namespace bg = boost::geometry;
 
-std::vector<Point> concave_outline(
-  const std::vector<Point> & points, const std::vector<std::size_t> & element_ends, double padding)
+using Polygon = bg::model::polygon<bg::model::d2::point_xy<double>, false, false>;
+using MultiPolygon = bg::model::multi_polygon<Polygon>;
+
+struct PreparedUnion
 {
-  using Polygon = bg::model::polygon<bg::model::d2::point_xy<double>, false, false>;
-  using MultiPolygon = bg::model::multi_polygon<Polygon>;
+  MultiPolygon polygons;
+};
+
+static bool append_elements(
+  MultiPolygon & merged, const std::vector<Point> & points,
+  const std::vector<std::size_t> & element_ends, double padding)
+{
   if (element_ends.empty() || element_ends.back() != points.size() ||
     !std::isfinite(padding) || padding < 0.0)
   {
     throw std::invalid_argument("Invalid collision ranges or padding");
   }
-  MultiPolygon merged;
   std::vector<Point> element, hull, padded;
   std::size_t begin = 0;
   for (const auto end : element_ends) {
@@ -40,7 +46,7 @@ std::vector<Point> concave_outline(
       }
     } catch (const std::invalid_argument &) {
       // An edge-on mesh can project to a line. Include it in the global hull instead.
-      return {};
+      return false;
     }
     Polygon part;
     const auto & boundary = padding > 0.0 ? padded : hull;
@@ -57,12 +63,48 @@ std::vector<Point> concave_outline(
     try {
       bg::union_(merged, part, result);
     } catch (const bg::exception &) {
-      return {};
+      return false;
     }
     if (result.empty()) {
-      return {};
+      return false;
     }
     merged = std::move(result);
+  }
+  return true;
+}
+
+std::shared_ptr<const PreparedUnion> prepare_union(
+  const std::vector<Point> & points, const std::vector<std::size_t> & element_ends, double padding)
+{
+  auto fixed = std::make_shared<PreparedUnion>();
+  if (!append_elements(fixed->polygons, points, element_ends, padding)) {
+    // An empty prepared union requires convex fallback, even if moving parts are valid.
+    fixed->polygons.clear();
+  }
+  return fixed;
+}
+
+std::vector<Point> concave_outline(
+  const std::vector<Point> & points, const std::vector<std::size_t> & element_ends, double padding)
+{
+  return concave_outline(points, element_ends, padding, nullptr);
+}
+
+std::vector<Point> concave_outline(
+  const std::vector<Point> & points, const std::vector<std::size_t> & element_ends, double padding,
+  const PreparedUnion * fixed)
+{
+  MultiPolygon merged;
+  if (fixed) {
+    if (fixed->polygons.empty()) {
+      return {};
+    }
+    merged = fixed->polygons;
+  }
+  if ((!fixed || !points.empty() || !element_ends.empty()) &&
+    !append_elements(merged, points, element_ends, padding))
+  {
+    return {};
   }
   if (merged.size() != 1) {
     return {};

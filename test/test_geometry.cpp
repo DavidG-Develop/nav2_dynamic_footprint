@@ -183,3 +183,17 @@ TEST(Geometry, ConcaveOutlineRequestsFallbackForSeparateOrDegenerateElements)
   EXPECT_THROW(concave_outline(points, {7, 6}, 0.0), std::invalid_argument);
   EXPECT_THROW(concave_outline(points, {3, 6}, -0.1), std::invalid_argument);
 }
+
+// A moving bridge can connect separate fixed pieces without modifying the cached union.
+TEST(Geometry, PreparedUnionKeepsDisconnectedComponents)
+{
+  using namespace nav2_dynamic_footprint;
+  const auto fixed = prepare_union(
+    {{0, 0}, {1, 0}, {1, 3}, {0, 3}, {2, 0}, {3, 0}, {3, 3}, {2, 3}}, {4, 8}, 0.0);
+  const std::vector<Point> bridge{{0, 0}, {3, 0}, {3, 1}, {0, 1}};
+  const auto connected = concave_outline(bridge, {4}, 0.0, fixed.get());
+  EXPECT_NEAR(signed_area(connected), 7.0, 1e-5);
+  EXPECT_TRUE(concave_outline({}, {}, 0.0, fixed.get()).empty());
+  const auto line = prepare_union({{0, 0}, {1, 0}}, {2}, 0.0);
+  EXPECT_TRUE(concave_outline(bridge, {4}, 0.0, line.get()).empty());
+}
