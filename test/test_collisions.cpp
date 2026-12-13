@@ -141,6 +141,30 @@ TEST_F(Collisions, ScaledMeshResource)
     "<origin xyz='1 2 0'/>", 1, 3, 2, 5);
 }
 
+// Reuse a mesh at different origins while keeping nonuniform scales independent.
+TEST_F(Collisions, RepeatedMeshInstancesKeepTheirOriginsAndScales)
+{
+  const auto instance = [](const std::string & origin, const std::string & scale) {
+      return "<collision><origin xyz='" + origin + "'/><geometry><mesh filename='file://"
+             TEST_MESH "' scale='" + scale + "'/></geometry></collision>";
+    };
+  const auto polygon = project(
+    options(
+      instance("-2 0 0", "1 1 1") + instance("3 0 0", "1 1 1") +
+      instance("0 0 0", "1 2 1")));
+  ASSERT_TRUE(polygon);
+  const auto & points = polygon->points;
+  const auto has_point = [&points](double x, double y) {
+      return std::any_of(
+        points.begin(), points.end(), [x, y](const auto & point) {
+          return std::hypot(point.x - x, point.y - y) < 1e-6;
+        });
+    };
+  EXPECT_TRUE(has_point(-2, 0));
+  EXPECT_TRUE(has_point(4, 0));
+  EXPECT_TRUE(has_point(0, 2));
+}
+
 // Reject malformed URDF, missing collisions, and invalid primitive dimensions.
 TEST_F(Collisions, InvalidDescriptionAndEmptyCollisionsFailConstruction)
 {

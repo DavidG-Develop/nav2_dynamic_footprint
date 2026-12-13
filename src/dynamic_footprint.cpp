@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #include "geometric_shapes/shape_operations.h"
@@ -23,6 +25,22 @@ namespace nav2_dynamic_footprint
 {
 namespace
 {
+std::vector<MeshVertex> load_mesh_vertices(const urdf::Mesh & mesh)
+{
+  std::unique_ptr<shapes::Mesh> shape(shapes::createMeshFromResource(
+      mesh.filename, Eigen::Vector3d(mesh.scale.x, mesh.scale.y, mesh.scale.z)));
+  if (!shape || shape->vertex_count == 0) {
+    throw std::invalid_argument("Cannot load collision mesh: " + mesh.filename);
+  }
+  std::vector<MeshVertex> vertices;
+  vertices.reserve(shape->vertex_count);
+  for (unsigned int i = 0; i < shape->vertex_count; ++i) {
+    vertices.push_back(
+      {shape->vertices[3 * i], shape->vertices[3 * i + 1], shape->vertices[3 * i + 2]});
+  }
+  return reduce_mesh_vertices(std::move(vertices));
+}
+
 void check_dimension(double value)
 {
   if (!std::isfinite(value) || value <= 0.0) {
@@ -184,6 +202,9 @@ void FootprintNode<NodeT>::configure_runtime()
 template<typename NodeT>
 void FootprintNode<NodeT>::load_description(const std::string & description)
 {
+  // Share scaled mesh vertices before applying each origin. Reload resources on every new URDF.
+  using MeshKey = std::tuple<std::string, double, double, double>;
+  std::map<MeshKey, std::vector<MeshVertex>> mesh_cache;
   std::vector<Collision> collisions;
   std::vector<std::size_t> element_ends;
   std::size_t vertex_count = 0;
@@ -234,18 +255,16 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
         }
       } else if (geometry->type == urdf::Geometry::MESH) {
         const auto mesh = std::static_pointer_cast<urdf::Mesh>(geometry);
-        std::unique_ptr<shapes::Mesh> shape(shapes::createMeshFromResource(
-            mesh->filename, Eigen::Vector3d(mesh->scale.x, mesh->scale.y, mesh->scale.z)));
-        if (!shape || shape->vertex_count == 0) {
-          throw std::invalid_argument("Cannot load collision mesh: " + mesh->filename);
+        const auto & scale = mesh->scale;
+        if (!std::isfinite(scale.x) || !std::isfinite(scale.y) || !std::isfinite(scale.z)) {
+          throw std::invalid_argument("Non-finite mesh scale: " + mesh->filename);
         }
-        std::vector<MeshVertex> vertices;
-        vertices.reserve(shape->vertex_count);
-        for (unsigned int i = 0; i < shape->vertex_count; ++i) {
-          vertices.push_back(
-            {shape->vertices[3 * i], shape->vertices[3 * i + 1], shape->vertices[3 * i + 2]});
+        const MeshKey key{mesh->filename, scale.x, scale.y, scale.z};
+        auto [it, inserted] = mesh_cache.try_emplace(key);
+        if (inserted) {
+          it->second = load_mesh_vertices(*mesh);
         }
-        const auto reduced = reduce_mesh_vertices(std::move(vertices));
+        const auto & reduced = it->second;
         output.vertices.reserve(output.vertices.size() + reduced.size());
         for (const auto & vertex : reduced) {
           output.vertices.push_back(
