@@ -85,6 +85,17 @@ protected:
     return tf_msg;
   }
 
+  // Place both arms at x, on either side of the base, leaving a gap between them.
+  void send_arms(double x)
+  {
+    const auto stamp = test_node->now();
+    auto left = make_transform("left", x, stamp);
+    auto right = make_transform("right", x, stamp);
+    left.transform.translation.y = 0.75;
+    right.transform.translation.y = -0.75;
+    tf_broadcaster.sendTransform({left, right});
+  }
+
   void expect_x_bounds(double expected_min_x, double expected_max_x)
   {
     ASSERT_FALSE(footprints.empty());
@@ -131,7 +142,7 @@ TEST_F(Transforms, MissingTransformBlocksPartialFootprint)
 }
 
 // Accept a transform ahead of the clock by less than transform_tolerance (30 s).
-TEST_F(Transforms, PublishesTransformSlightlyAheadOfClock)
+TEST_F(Transforms, PublishesTransformAheadOfClockWithinTolerance)
 {
   const auto future_stamp = test_node->now() + rclcpp::Duration::from_seconds(15);
   static_tf_broadcaster.sendTransform(make_transform("left", -2, test_node->now()));
@@ -143,7 +154,7 @@ TEST_F(Transforms, PublishesTransformSlightlyAheadOfClock)
 }
 
 // A stamp too far ahead, such as wall time in simulation, must not hold a footprint forever.
-TEST_F(Transforms, WithholdsTransformFarAheadOfClock)
+TEST_F(Transforms, WithholdsTransformAheadOfClockBeyondTolerance)
 {
   const auto future_stamp = test_node->now() + rclcpp::Duration::from_seconds(60);
   static_tf_broadcaster.sendTransform(make_transform("left", -2, test_node->now()));
@@ -190,14 +201,6 @@ TEST_F(Transforms, RequiresOverlappingTransformHistories)
 // Toggle the gap at runtime and keep both arms covered when they separate from the base.
 TEST_F(Transforms, ConcaveOutlineFollowsMovingLinksAndRecoversFromFallback)
 {
-  const auto send_arms = [this](double x) {
-      const auto stamp = test_node->now();
-      auto left = make_transform("left", x, stamp);
-      auto right = make_transform("right", x, stamp);
-      left.transform.translation.y = 0.75;
-      right.transform.translation.y = -0.75;
-      tf_broadcaster.sendTransform({left, right});
-    };
   const auto has_gap = [this]() {
       const auto & points = footprints.back()->polygon.points;
       return std::any_of(
@@ -241,16 +244,6 @@ protected:
   void set_parameter(const std::string & name, const T & value)
   {
     ASSERT_TRUE(footprint_node->set_parameter(rclcpp::Parameter(name, value)).successful);
-  }
-
-  void send_arms(double x)
-  {
-    const auto stamp = test_node->now();
-    auto left = make_transform("left", x, stamp);
-    auto right = make_transform("right", x, stamp);
-    left.transform.translation.y = 0.75;
-    right.transform.translation.y = -0.75;
-    tf_broadcaster.sendTransform({left, right});
   }
 
   // Check the padded base, the open gap between the arms, and the padded arm tips.
@@ -356,7 +349,13 @@ protected:
       </robot>)");
   }
 
-  void tilt_sensor(bool horizontal, double expected_max_x)
+  // Upright, the sensor stays inside the base, which ends at x = 1 m.
+  void expect_upright_sensor_inside_base() {check_tilt(false, 1.0);}
+  // Horizontal, the sensor reaches x = 2 m.
+  void expect_horizontal_sensor_extends_footprint() {check_tilt(true, 2.0);}
+
+private:
+  void check_tilt(bool horizontal, double expected_max_x)
   {
     const auto stamp = test_node->now();
     auto tilt = make_transform("tilt", 0, stamp);
@@ -383,8 +382,34 @@ TEST_F(TiltingSensor, ChecksDescendantBoundsIndependentlyOnEveryUpdate)
   auto mount = make_transform("sensor", 0, test_node->now());
   mount.header.frame_id = "tilt";
   static_tf_broadcaster.sendTransform(mount);
-  tilt_sensor(false, 1.0);
-  tilt_sensor(false, 1.0);
-  tilt_sensor(true, 2.0);
-  tilt_sensor(false, 1.0);
+  expect_upright_sensor_inside_base();
+  expect_upright_sensor_inside_base();
+  expect_horizontal_sensor_extends_footprint();
+  expect_upright_sensor_inside_base();
+}
+
+class OffsetSphere : public Transforms
+{
+protected:
+  void SetUp() override
+  {
+    start_robot(
+      "<robot name='test'><link name='base_link'/><link name='arm'><collision>"
+      "<origin xyz='2 0 0'/><geometry><sphere radius='0.5'/></geometry></collision></link>"
+      "<joint name='joint' type='continuous'><parent link='base_link'/>"
+      "<child link='arm'/></joint></robot>");
+  }
+};
+
+// A sphere mounted away from the joint must swing with the link when it rotates.
+TEST_F(OffsetSphere, SwingsWithItsLink)
+{
+  auto arm = make_transform("arm", 0, test_node->now());
+  arm.transform.rotation.z = std::sqrt(0.5);  // 90 degrees: the sphere moves from +x to +y.
+  arm.transform.rotation.w = std::sqrt(0.5);
+  tf_broadcaster.sendTransform(arm);
+  ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
+  for (const auto & p : footprints.back()->polygon.points) {
+    EXPECT_NEAR(std::hypot(p.x, p.y - 2.0), 0.5, 0.02);
+  }
 }

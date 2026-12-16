@@ -355,8 +355,8 @@ TEST_F(ParametersLifecycle, MissingOrInvalidDescriptionIsReported)
   EXPECT_TRUE(logged("Footprint publishing resumed"));
 }
 
-// Gate publication by TF age and preserve the geometry timestamp in stamped messages.
-TEST_F(ParametersLifecycle, TransformAgeChangesAffectPublication)
+// Gate publication by transform_tolerance and preserve the geometry timestamp in stamped messages.
+TEST_F(ParametersLifecycle, TransformToleranceChangesAffectPublication)
 {
   auto config = options();
   config.append_parameter_override(

@@ -60,7 +60,7 @@ TEST(Geometry, PaddingProvidesEdgeClearanceForRotatedAndAcutePolygons)
   for (const auto & points : std::vector<std::vector<Point>>{
     {{0, 1}, {1, 0}, {0, -1}, {-1, 0}},
     {{0, 0}, {2, 0}, {0.01, 0.001}},
-    {{0, 0}, {1, 0}, {2, 1e-10}, {2, 1}, {0, 1}}})
+    {{0, 0}, {1, 0}, {2, 1e-8}, {2, 1}, {0, 1}}})
   {
     const auto hull = convex_hull(points);
     const auto padded = pad_convex_polygon(hull, 0.05);

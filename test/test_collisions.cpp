@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "nav2_dynamic_footprint/dynamic_footprint.hpp"
 
@@ -85,9 +86,13 @@ TEST_F(Collisions, CurvedPrimitivesConservativelyBounded)
     "<origin rpy='1.5707963267948966 0 0'/>", -1, 1, -2, 2);
 }
 
-// Each edge must enclose the exact support of a sphere or a tilted finite cylinder.
+// Each edge must enclose the exact outline of a sphere or a tilted finite cylinder.
+// The support is the distance from the shape's centre to its outline along an edge normal n.
+// For a cylinder with unit axis u it is half_length * |n.u| + radius * sqrt(1 - (n.u)^2).
 TEST_F(Collisions, CurvedOutlinesEncloseTheAnalyticProjection)
 {
+  // The sides of the 12-gon touch the unit circle, so only its corners lie outside, at 1 / cos(15 deg).
+  const double corner_excess = 1.0 / std::cos(std::acos(-1.0) / 12.0) - 1.0;
   for (const bool sphere : {true, false}) {
     const std::string shape = sphere ? "<sphere radius='1'/>" : "<cylinder radius='1' length='4'/>";
     auto config = options(
@@ -109,11 +114,12 @@ TEST_F(Collisions, CurvedOutlinesEncloseTheAnalyticProjection)
       const double length = std::hypot(dx, dy);
       ASSERT_GT(length, 0.0);
       const double nx = dy / length, ny = -dx / length;
+      // n.u: the cylinder axis is the Z axis after pitch 0.7 and yaw 0.4.
       const double axis = std::sin(0.7) * (nx * std::cos(0.4) + ny * std::sin(0.4));
       const double support = sphere ? 1.0 : 2 * std::abs(axis) + std::sqrt(1 - axis * axis);
       const double excess = nx * (a.x - 1) + ny * (a.y - 2) - support;
       EXPECT_GE(excess, -1e-6);
-      EXPECT_LE(excess, sphere ? 1e-6 : 0.035277);
+      EXPECT_LE(excess, (sphere ? 0.0 : corner_excess) + 1e-6);
     }
   }
 }
@@ -183,104 +189,125 @@ TEST_F(Collisions, InvalidDescriptionAndEmptyCollisionsFailConstruction)
     std::invalid_argument);
 }
 
-// Receive a retained URDF, apply updates, withhold invalid geometry, and recover.
-TEST_F(Collisions, RetainedTopicDescriptionAndUpdates)
+class DescriptionTopic : public Collisions
 {
-  auto source = std::make_shared<rclcpp::Node>("description_source");
-  auto publisher = source->create_publisher<std_msgs::msg::String>(
-    "test_description", rclcpp::QoS(1).transient_local());
-  std_msgs::msg::String description;
-  const auto xml = [](const std::string & size) {
-      return "<robot name='test'><link name='base_link'><collision><geometry><box size='" +
-             size + "'/></geometry></collision></link></robot>";
-    };
-  description.data = xml("2 1 1");
-  // Publish before the subscriber exists to verify transient-local delivery.
-  publisher->publish(description);
-  rclcpp::NodeOptions topic_options;
-  topic_options.parameter_overrides(
+protected:
+  void SetUp() override
   {
-    rclcpp::Parameter("robot_description_topic", "test_description"),
-    rclcpp::Parameter("enable_concave", true),
-    rclcpp::Parameter("footprint_topic", "test_topic_footprint")});
-  auto node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(topic_options);
-  geometry_msgs::msg::Polygon::ConstSharedPtr received;
-  size_t count = 0;
-  auto subscription = source->create_subscription<geometry_msgs::msg::Polygon>(
-    "test_topic_footprint", 1, [&](geometry_msgs::msg::Polygon::ConstSharedPtr msg) {
-      received = std::move(msg);
-      ++count;
-    });
-  rclcpp::executors::SingleThreadedExecutor executor;
-  executor.add_node(node);
-  executor.add_node(source);
-  const auto wait = [&executor](const auto & predicate) {
-      const auto deadline = std::chrono::steady_clock::now() + 5s;
-      while (std::chrono::steady_clock::now() < deadline) {
-        executor.spin_once(20ms);
-        if (predicate()) {
-          return true;
-        }
-      }
-      return false;
-    };
-  const auto max_x = [&received]() {
-      double result = -std::numeric_limits<double>::infinity();
+    publisher = source->create_publisher<std_msgs::msg::String>(
+      "test_description", rclcpp::QoS(1).transient_local());
+    // Publish before the node exists, so every test relies on transient-local delivery.
+    publish(box("2 1 1"));
+    rclcpp::NodeOptions config;
+    config.append_parameter_override("robot_description_topic", "test_description");
+    config.append_parameter_override("enable_concave", true);
+    config.append_parameter_override("footprint_topic", "test_topic_footprint");
+    node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(config);
+    subscription = source->create_subscription<geometry_msgs::msg::Polygon>(
+      "test_topic_footprint", 1, [this](geometry_msgs::msg::Polygon::ConstSharedPtr msg) {
+        received = std::move(msg);
+        ++count;
+      });
+    executor.add_node(node);
+    executor.add_node(source);
+    ASSERT_TRUE(wait_for_max_x(1.0));
+  }
+
+  static std::string box(const std::string & size, const std::string & origin = "0 0 0")
+  {
+    return "<collision><origin xyz='" + origin + "'/><geometry><box size='" + size +
+           "'/></geometry></collision>";
+  }
+
+  static std::string mesh(const std::string & scale, const std::string & origin)
+  {
+    return "<collision><origin xyz='" + origin + "'/><geometry><mesh filename='file://"
+           TEST_MESH "' scale='" + scale + "'/></geometry></collision>";
+  }
+
+  void publish(const std::string & collisions)
+  {
+    std_msgs::msg::String msg;
+    msg.data = "<robot name='test'><link name='base_link'>" + collisions + "</link></robot>";
+    publisher->publish(msg);
+  }
+
+  void spin_for(std::chrono::milliseconds duration)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + duration;
+    while (std::chrono::steady_clock::now() < deadline) {
+      executor.spin_once(20ms);
+    }
+  }
+
+  bool wait_for_max_x(double expected)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (std::chrono::steady_clock::now() < deadline) {
+      executor.spin_once(20ms);
+      double max_x = -std::numeric_limits<double>::infinity();
       if (received) {
         for (const auto & p : received->points) {
-          result = std::max(result, static_cast<double>(p.x));
+          max_x = std::max(max_x, static_cast<double>(p.x));
         }
       }
-      return result;
-    };
-  ASSERT_TRUE(wait([&]() {return max_x() == 1.0;}));
-  description.data = xml("4 1 1");
-  publisher->publish(description);
-  ASSERT_TRUE(wait([&]() {return max_x() == 2.0;}));
-  description.data = "invalid URDF";
-  publisher->publish(description);
-  const auto drain_until = std::chrono::steady_clock::now() + 300ms;
-  while (std::chrono::steady_clock::now() < drain_until) {
-    executor.spin_once(20ms);
+      if (max_x == expected) {
+        return true;
+      }
+    }
+    return false;
   }
+
+  rclcpp::Node::SharedPtr source = std::make_shared<rclcpp::Node>("description_source");
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr publisher;
+  std::shared_ptr<nav2_dynamic_footprint::DynamicFootprint> node;
+  rclcpp::Subscription<geometry_msgs::msg::Polygon>::SharedPtr subscription;
+  geometry_msgs::msg::Polygon::ConstSharedPtr received;
+  size_t count = 0;
+  rclcpp::executors::SingleThreadedExecutor executor;
+};
+
+// SetUp receives the URDF published before the node started. A later URDF must replace it.
+TEST_F(DescriptionTopic, ReceivesRetainedDescriptionAndUpdates)
+{
+  publish(box("4 1 1"));
+  EXPECT_TRUE(wait_for_max_x(2.0));
+}
+
+// An invalid URDF must stop publication until a valid one arrives.
+TEST_F(DescriptionTopic, InvalidDescriptionWithholdsFootprintUntilCorrected)
+{
+  publish("<invalid");
+  spin_for(300ms);  // Drain footprints published before the update.
   const auto before = count;
-  const auto stop_until = std::chrono::steady_clock::now() + 300ms;
-  while (std::chrono::steady_clock::now() < stop_until) {
-    executor.spin_once(20ms);
-  }
+  spin_for(300ms);
   EXPECT_EQ(count, before);
-  description.data = xml("6 1 1");
-  publisher->publish(description);
-  ASSERT_TRUE(wait([&]() {return max_x() == 3.0;}));
-  // Reusing a mesh URI must still rebuild geometry when its scale or origin changes.
-  const auto mesh_xml = [](const std::string & scale, const std::string & origin) {
-      return "<robot name='test'><link name='base_link'><collision><origin xyz='" + origin +
-             "'/><geometry><mesh filename='file://" TEST_MESH "' scale='" + scale +
-             "'/></geometry></collision></link></robot>";
-    };
-  description.data = mesh_xml("1 1 1", "0 0 0");
-  publisher->publish(description);
-  ASSERT_TRUE(wait([&]() {return max_x() == 1.0;}));
-  description.data = mesh_xml("4 2 3", "5 0 0");
-  publisher->publish(description);
-  ASSERT_TRUE(wait([&]() {return max_x() == 9.0;}));
-  // Reload two overlapping elements on the same link, then return to a single box.
-  description.data =
-    "<robot name='test'><link name='base_link'>"
-    "<collision><geometry><box size='2 1 1'/></geometry></collision>"
-    "<collision><origin xyz='1.5 0 0'/><geometry><box size='2 0.5 1'/></geometry></collision>"
-    "</link></robot>";
-  publisher->publish(description);
-  ASSERT_TRUE(wait([&]() {return max_x() == 2.5;}));
+  publish(box("6 1 1"));
+  EXPECT_TRUE(wait_for_max_x(3.0));
+}
+
+// Reusing a mesh URI must still rebuild geometry when its scale or origin changes.
+TEST_F(DescriptionTopic, ReloadsMeshWithNewScaleAndOrigin)
+{
+  publish(mesh("4 2 3", "5 0 0"));
+  EXPECT_TRUE(wait_for_max_x(9.0));
+  publish(mesh("2 2 3", "5 0 0"));
+  EXPECT_TRUE(wait_for_max_x(7.0));
+}
+
+// Reload two overlapping elements on one link, then return to a single box.
+TEST_F(DescriptionTopic, ReloadsConcaveElements)
+{
+  publish(box("2 1 1") + box("2 0.5 1", "1.5 0 0"));
+  ASSERT_TRUE(wait_for_max_x(2.5));
   const auto & points = received->points;
   // Boost.Geometry can round intersection coordinates differently across versions.
   const auto has_corner = [](const auto & p) {
       return std::hypot(p.x - 1.0, p.y - 0.25) < 1e-6;
     };
   EXPECT_TRUE(std::any_of(points.begin(), points.end(), has_corner));
-  description.data = xml("2 1 1");
-  publisher->publish(description);
-  ASSERT_TRUE(wait([&]() {return max_x() == 1.0;}));
+  publish(box("2 1 1"));
+  ASSERT_TRUE(wait_for_max_x(1.0));
   EXPECT_EQ(received->points.size(), 4u);
 }
 
@@ -293,4 +320,49 @@ TEST_F(Collisions, ParameterDescriptionDisablesTopicSubscription)
   for (const auto & endpoint : node->get_subscriptions_info_by_topic("robot_description")) {
     EXPECT_NE(endpoint.node_name(), node->get_name());
   }
+}
+
+// A collision mesh that cannot be loaded must fail instead of shrinking the footprint.
+TEST_F(Collisions, MissingMeshFileFailsConstruction)
+{
+  const std::string box = "<collision><geometry><box size='1 1 1'/></geometry></collision>";
+  const std::string mesh =
+    "<collision><geometry><mesh filename='file:///missing.stl'/></geometry></collision>";
+  EXPECT_THROW(
+    std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(options(box + mesh)),
+    std::invalid_argument);
+}
+
+// The configured base_frame must be a link of the robot.
+TEST_F(Collisions, UnknownBaseFrameFailsConstruction)
+{
+  auto config = options("<collision><geometry><box size='1 1 1'/></geometry></collision>");
+  config.append_parameter_override("base_frame", "unknown_link");
+  EXPECT_THROW(
+    std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(config), std::invalid_argument);
+}
+
+// In concave mode a box and two overlapping spheres must each keep their own outline.
+TEST_F(Collisions, ConcaveOutlineIncludesSpheres)
+{
+  const auto sphere = [](const std::string & origin) {
+      return "<collision><origin xyz='" + origin +
+             "'/><geometry><sphere radius='0.5'/></geometry></collision>";
+    };
+  auto config = options(
+    "<collision><geometry><box size='2 2 1'/></geometry></collision>" +
+    sphere("1.2 0 0") + sphere("0 1.2 0"));
+  config.append_parameter_override("enable_concave", true);
+  const auto polygon = project(config);
+  ASSERT_TRUE(polygon);
+  double max_x = 0.0, max_y = 0.0;
+  bool has_box_corner = false;
+  for (const auto & p : polygon->points) {
+    max_x = std::max(max_x, static_cast<double>(p.x));
+    max_y = std::max(max_y, static_cast<double>(p.y));
+    has_box_corner = has_box_corner || std::hypot(p.x - 1.0, p.y - 1.0) < 1e-6;
+  }
+  EXPECT_NEAR(max_x, 1.7, 1e-6);
+  EXPECT_NEAR(max_y, 1.7, 1e-6);
+  EXPECT_TRUE(has_box_corner);
 }

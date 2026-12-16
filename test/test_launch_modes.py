@@ -83,126 +83,125 @@ def generate_test_description():
 
 class TestModes(unittest.TestCase):
 
-    # Exercise all launch modes, padding, namespaces, and lifecycle publication gating.
-    def test_modes(self):
+    def setUp(self):
         rclpy.init()
-        node = rclpy.create_node('launch_modes_observer')
-        counts = {}
-        messages = {}
+        self.node = rclpy.create_node('launch_modes_observer')
+        self.messages = {}
+        self.counts = {}
 
-        def receive(name, msg):
-            counts[name] = counts.get(name, 0) + 1
-            messages[name] = msg
+    def tearDown(self):
+        self.node.destroy_node()
+        rclpy.shutdown()
 
-        subscriptions = [node.create_subscription(
-            PolygonStamped if lifecycle or composed else Polygon, f'/{name}/footprint',
-            lambda msg, name=name: receive(name, msg), 10)
-            for name, lifecycle, composed, _ in MODES]
-        self.assertEqual(len(subscriptions), len(MODES))
+    def receive(self, name, msg):
+        self.messages[name] = msg
+        self.counts[name] = self.counts.get(name, 0) + 1
 
-        def wait(predicate):
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-                if predicate():
-                    return True
-            return False
+    def spin_for(self, duration):
+        deadline = time.monotonic() + duration
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self.node, timeout_sec=0.02)
 
-        def transition(client, transition_id):
+    def wait(self, predicate):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self.node, timeout_sec=0.02)
+            if predicate():
+                return True
+        return False
+
+    def call(self, client, request):
+        self.assertTrue(self.wait(client.service_is_ready))
+        future = client.call_async(request)
+        self.assertTrue(self.wait(future.done))
+        return future.result()
+
+    def transition(self, clients, transition_id):
+        for client in clients.values():
             request = ChangeState.Request()
             request.transition.id = transition_id
-            future = client.call_async(request)
-            self.assertTrue(wait(future.done))
-            self.assertTrue(future.result().success)
+            self.assertTrue(self.call(client, request).success)
 
-        try:
-            self.assertTrue(wait(lambda: all(
-                name in messages for name, lifecycle, *_ in MODES if not lifecycle)))
-            clients = {}
-            for name, lifecycle, *_ in MODES:
-                if lifecycle:
-                    self.assertNotIn(name, messages)
-                    client = node.create_client(
-                        ChangeState, f'/{name}/dynamic_footprint/change_state')
-                    self.assertTrue(wait(client.service_is_ready))
-                    transition(client, 1)  # Configure, still no publication.
-                    clients[name] = client
-            deadline = time.monotonic() + 0.3
-            while time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-            for name in clients:
-                self.assertNotIn(name, messages)
-                transition(clients[name], 3)  # Activate.
-            self.assertTrue(wait(lambda: len(messages) == len(MODES)))
-            for name, _, _, existing in MODES:
-                msg = messages[name]
-                if isinstance(msg, PolygonStamped):
-                    self.assertEqual(msg.header.frame_id, 'base_link')
-                    self.assertGreater(msg.header.stamp.sec, 0)
-                    msg = msg.polygon
-                if existing:
-                    # Both padded arms meet the front of the base at the edges of the gap.
-                    inner_x = 0.55 + 0.15 * math.sqrt(2)
-                    for side in (-1, 1):
-                        self.assertTrue(any(
-                            abs(p.x - inner_x) < 1e-5 and abs(p.y - side * 0.55) < 1e-5
-                            for p in msg.points))
-                    self.assertAlmostEqual(max(p.x for p in msg.points),
-                                           0.8 + 1.2 / math.sqrt(2), places=5)
-                    continue
+    def check_only_plain_nodes_publish_before_activation(self, clients):
+        self.assertTrue(self.wait(lambda: all(
+            name in self.messages for name, lifecycle, *_ in MODES if not lifecycle)))
+        self.transition(clients, 1)  # Configure, still no publication.
+        self.spin_for(0.3)
+        for name in clients:
+            self.assertNotIn(name, self.messages)
+
+    def check_managed_nodes_publish_after_activation(self, clients):
+        self.transition(clients, 3)  # Activate.
+        self.assertTrue(self.wait(lambda: len(self.messages) == len(MODES)))
+
+    def check_outlines(self):
+        for name, _, _, existing in MODES:
+            msg = self.messages[name]
+            if isinstance(msg, PolygonStamped):
+                self.assertEqual(msg.header.frame_id, 'base_link')
+                self.assertGreater(msg.header.stamp.sec, 0)
+                msg = msg.polygon
+            if existing:
+                self.check_concave_outline(msg)
+            else:
                 self.assertEqual(len(msg.points), 4)
                 self.assertAlmostEqual(max(p.x for p in msg.points), 1.05, places=6)
                 self.assertAlmostEqual(max(p.y for p in msg.points), 0.55, places=6)
-            for client in clients.values():
-                transition(client, 4)  # Deactivate.
-            deadline = time.monotonic() + 0.2
-            while time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-            before = {name: counts[name] for name in clients}
-            deadline = time.monotonic() + 0.3
-            while time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-            self.assertEqual(before, {name: counts[name] for name in clients})
-            for client in clients.values():
-                transition(client, 2)  # Cleanup.
-        finally:
-            node.destroy_node()
-            rclpy.shutdown()
+
+    # Both padded arms meet the front of the base at the edges of the gap.
+    def check_concave_outline(self, msg):
+        inner_x = 0.55 + 0.15 * math.sqrt(2)
+        for side in (-1, 1):
+            self.assertTrue(any(
+                abs(p.x - inner_x) < 1e-5 and abs(p.y - side * 0.55) < 1e-5
+                for p in msg.points))
+        self.assertAlmostEqual(
+            max(p.x for p in msg.points), 0.8 + 1.2 / math.sqrt(2), places=5)
+
+    def check_managed_nodes_stop_after_deactivation(self, clients):
+        self.transition(clients, 4)  # Deactivate.
+        self.spin_for(0.2)
+        before = {name: self.counts[name] for name in clients}
+        self.spin_for(0.3)
+        self.assertEqual(before, {name: self.counts[name] for name in clients})
+
+    # Exercise all launch modes, padding, namespaces, and lifecycle publication gating.
+    def test_modes(self):
+        subscriptions = [self.node.create_subscription(
+            PolygonStamped if lifecycle or composed else Polygon, f'/{name}/footprint',
+            lambda msg, name=name: self.receive(name, msg), 10)
+            for name, lifecycle, composed, _ in MODES]
+        self.assertEqual(len(subscriptions), len(MODES))
+        clients = {
+            name: self.node.create_client(ChangeState, f'/{name}/dynamic_footprint/change_state')
+            for name, lifecycle, *_ in MODES if lifecycle}
+        self.check_only_plain_nodes_publish_before_activation(clients)
+        self.check_managed_nodes_publish_after_activation(clients)
+        self.check_outlines()
+        self.check_managed_nodes_stop_after_deactivation(clients)
+        self.transition(clients, 2)  # Cleanup.
 
     # The installed params file and the default relative topics must follow the namespace.
     def test_default_params_in_namespace(self):
-        rclpy.init()
-        node = rclpy.create_node('default_params_observer')
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        messages = {}
-        clients = []
         endpoints = []
-        try:
-            for name, _ in DEFAULT_MODES:
-                endpoints.append(node.create_subscription(
-                    Polygon, f'/{name}/dynamic_footprint',
-                    lambda msg, name=name: messages.update({name: msg}), 10))
-                publisher = node.create_publisher(String, f'/{name}/robot_description', latched)
-                publisher.publish(String(data=(
-                    "<robot name='test'><link name='base_link'><collision><geometry>"
-                    "<box size='2 1 1'/></geometry></collision></link></robot>")))
-                endpoints.append(publisher)
-                clients.append(node.create_client(
-                    GetParameters, f'/{name}/dynamic_footprint/get_parameters'))
-            deadline = time.monotonic() + 15
-            while len(messages) < len(DEFAULT_MODES) and time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-            self.assertEqual(set(messages), {name for name, _ in DEFAULT_MODES})
-            for msg in messages.values():
-                self.assertAlmostEqual(max(p.x for p in msg.points), 1.0, places=6)
-            for client in clients:
-                self.assertTrue(client.wait_for_service(timeout_sec=5.0))
-                future = client.call_async(GetParameters.Request(names=['use_sim_time']))
-                rclpy.spin_until_future_complete(node, future, timeout_sec=5.0)
-                self.assertTrue(future.result().values[0].bool_value)
-        finally:
-            node.destroy_node()
-            rclpy.shutdown()
+        for name, _ in DEFAULT_MODES:
+            endpoints.append(self.node.create_subscription(
+                Polygon, f'/{name}/dynamic_footprint',
+                lambda msg, name=name: self.receive(name, msg), 10))
+            publisher = self.node.create_publisher(String, f'/{name}/robot_description', latched)
+            publisher.publish(String(data=(
+                "<robot name='test'><link name='base_link'><collision><geometry>"
+                "<box size='2 1 1'/></geometry></collision></link></robot>")))
+            endpoints.append(publisher)
+        self.assertTrue(self.wait(lambda: len(self.messages) == len(DEFAULT_MODES)))
+        for msg in self.messages.values():
+            self.assertAlmostEqual(max(p.x for p in msg.points), 1.0, places=6)
+        for name, _ in DEFAULT_MODES:
+            client = self.node.create_client(
+                GetParameters, f'/{name}/dynamic_footprint/get_parameters')
+            response = self.call(client, GetParameters.Request(names=['use_sim_time']))
+            self.assertTrue(response.values[0].bool_value)
 
 
 @launch_testing.post_shutdown_test()

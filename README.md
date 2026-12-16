@@ -43,6 +43,10 @@ ros2 launch nav2_dynamic_footprint dynamic_footprint.launch.py \
   params_file:=/absolute/path/to/footprint.yaml
 ```
 
+**Upgrading:** `max_transform_age` is now `transform_tolerance`. The launch arguments
+for individual node parameters and `urdf` were removed; use `params_file` instead.
+ROS 2 silently ignores the old names, so an old `footprint_padding:=0.05` adds no padding.
+
 Set `robot_description_topic` for a publisher in another namespace. Topic updates
 reload the geometry. A nonempty `robot_description` parameter (URDF XML) takes
 precedence over the topic.

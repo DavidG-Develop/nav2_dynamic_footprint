@@ -72,145 +72,145 @@ def generate_test_description():
     ]), {'standalone': standalone, 'container': container, 'rsp': rsp, 'costmap': costmap}
 
 
+NODE_TOPICS = ['/costmap/footprint', '/composed_footprint',
+               '/managed_component_footprint', '/managed_standalone_footprint']
+NAV2_TOPIC = '/costmap/published_footprint'
+ALL_TOPICS = NODE_TOPICS + [NAV2_TOPIC]
+
+
+def bounds(msg):
+    polygon = msg.polygon if isinstance(msg, PolygonStamped) else msg
+    return (min(p.x for p in polygon.points), max(p.x for p in polygon.points),
+            min(p.y for p in polygon.points), max(p.y for p in polygon.points))
+
+
 class TestFootprint(unittest.TestCase):
 
-    @classmethod
-    def setUpClass(cls):
+    def setUp(self):
         rclpy.init()
+        self.node = rclpy.create_node('footprint_test')
+        self.messages = {}
+        self.counts = {}
+        self.angle = 0.0
+        self.costmap_client = None
+        self.footprint_subscriptions = [self.node.create_subscription(
+            PolygonStamped if topic == NAV2_TOPIC else Polygon, topic,
+            lambda msg, key=topic: self.receive(key, msg), 10) for topic in ALL_TOPICS]
+        self.joints = self.node.create_publisher(JointState, '/joint_states', 10)
 
-    @classmethod
-    def tearDownClass(cls):
+    def tearDown(self):
+        self.node.destroy_node()
         rclpy.shutdown()
 
-    # Verify moving geometry, runtime padding, TF recovery, and lifecycle bonds with Nav2.
-    def test_dynamic_geometry_and_nav2(self, proc_output, standalone):
-        node = rclpy.create_node('footprint_test')
-        messages = {}
-        counts = {}
+    def receive(self, topic, msg):
+        self.messages[topic] = msg
+        self.counts[topic] = self.counts.get(topic, 0) + 1
 
-        def receive(key, msg):
-            messages[key] = msg
-            counts[key] = counts.get(key, 0) + 1
+    def spin_without_joints(self, duration):
+        deadline = time.monotonic() + duration
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self.node, timeout_sec=0.02)
 
-        subscriptions = []
-        for topic, msg_type in [('/costmap/footprint', Polygon),
-                                ('/composed_footprint', Polygon),
-                                ('/managed_component_footprint', Polygon),
-                                ('/managed_standalone_footprint', Polygon),
-                                ('/costmap/published_footprint', PolygonStamped)]:
-            subscriptions.append(node.create_subscription(
-                msg_type, topic, lambda msg, key=topic: receive(key, msg), 10))
-        joints = node.create_publisher(JointState, '/joint_states', 10)
-        client = None
-
-        def costmap_ready():
-            nonlocal client
-            # The standalone costmap's namespace differs between Nav2 versions.
-            if client is None:
-                for service, types in node.get_service_names_and_types():
-                    if (service.startswith('/costmap/') and service.endswith('/change_state')
-                            and 'lifecycle_msgs/srv/ChangeState' in types):
-                        client = node.create_client(ChangeState, service)
-                        break
-            return client is not None and client.service_is_ready()
-
-        manager_client = node.create_client(Trigger, '/test_manager/is_active')
-        tuning = node.create_client(
-            SetParametersAtomically, '/standalone/set_parameters_atomically')
-        angle = 0.0
-
-        def tick():
+    # Keep publishing the joint angle until the predicate holds.
+    def wait(self, predicate, timeout=20.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             msg = JointState()
-            msg.header.stamp = node.get_clock().now().to_msg()
+            msg.header.stamp = self.node.get_clock().now().to_msg()
             msg.name = ['hinge']
-            msg.position = [angle]
-            joints.publish(msg)
-            rclpy.spin_once(node, timeout_sec=0.02)
+            msg.position = [self.angle]
+            self.joints.publish(msg)
+            rclpy.spin_once(self.node, timeout_sec=0.02)
+            if predicate():
+                return True
+        return False
 
-        def wait(predicate, timeout=20.0):
-            deadline = time.monotonic() + timeout
-            while time.monotonic() < deadline:
-                tick()
-                if predicate():
-                    return True
-            return False
+    def call(self, client, request):
+        self.assertTrue(self.wait(client.service_is_ready))
+        future = client.call_async(request)
+        self.assertTrue(self.wait(future.done))
+        return future.result()
 
-        def bounds(msg):
-            polygon = msg.polygon if isinstance(msg, PolygonStamped) else msg
-            return (min(p.x for p in polygon.points), max(p.x for p in polygon.points),
-                    min(p.y for p in polygon.points), max(p.y for p in polygon.points))
+    def costmap_found(self):
+        # The standalone costmap's namespace differs between Nav2 versions.
+        for service, types in self.node.get_service_names_and_types():
+            if (service.startswith('/costmap/') and service.endswith('/change_state')
+                    and 'lifecycle_msgs/srv/ChangeState' in types):
+                self.costmap_client = self.node.create_client(ChangeState, service)
+                return True
+        return False
 
-        try:
-            # Without joint TF neither publisher may emit a partial base-only hull.
-            deadline = time.monotonic() + 2.4
-            while time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-            self.assertNotIn('/costmap/footprint', messages)
-            self.assertNotIn('/composed_footprint', messages)
-            proc_output.assertWaitFor('Waiting for first valid footprint:', process=standalone)
-            proc_output.assertWaitFor('Footprint still withheld after', process=standalone)
-            self.assertTrue(wait(costmap_ready))
-            for transition in [1, 3]:  # configure, activate
-                request = ChangeState.Request()
-                request.transition.id = transition
-                future = client.call_async(request)
-                self.assertTrue(wait(future.done))
-                self.assertTrue(future.result().success)
-            self.assertTrue(wait(lambda: manager_client.service_is_ready()))
-            active = manager_client.call_async(Trigger.Request())
-            self.assertTrue(wait(active.done))
-            self.assertTrue(active.result().success, 'Nav2 manager failed to form lifecycle bonds')
-            topics = ['/costmap/footprint', '/composed_footprint',
-                      '/managed_component_footprint', '/managed_standalone_footprint',
-                      '/costmap/published_footprint']
-            self.assertTrue(wait(lambda: all(
-                t in messages and abs(bounds(messages[t])[1] - 2.0) < 0.001
-                for t in topics)))
-            proc_output.assertWaitFor('Footprint publishing started', process=standalone)
-            for topic in topics:
-                for actual, expected in zip(bounds(messages[topic]), [-0.5, 2.0, -0.5, 0.5]):
-                    self.assertAlmostEqual(actual, expected, places=3)
-            angle = math.pi / 2
-            self.assertTrue(wait(lambda: all(
-                abs(bounds(messages[t])[3] - 2.0) < 0.001 for t in topics)))
-            for topic in topics:
-                for actual, expected in zip(bounds(messages[topic]), [-0.5, 0.5, -0.5, 2.0]):
-                    self.assertAlmostEqual(actual, expected, places=3)
-            # Runtime padding must reach the real Nav2 costmap without restarting either node.
-            self.assertTrue(wait(tuning.service_is_ready))
-            for padding in [0.05, 0.0]:
-                request = SetParametersAtomically.Request()
-                request.parameters = [
-                    Parameter('footprint_padding', value=padding).to_parameter_msg()]
-                future = tuning.call_async(request)
-                self.assertTrue(wait(future.done))
-                self.assertTrue(future.result().result.successful)
-                self.assertTrue(wait(lambda: all(
-                    abs(bounds(messages[t])[3] - (2.0 + padding)) < 0.001
-                    for t in ['/costmap/footprint', '/costmap/published_footprint'])))
-            # Stop joint updates, drain in-flight samples, then verify publication stops.
-            deadline = time.monotonic() + 0.7
-            while time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-            before = [counts[t] for t in topics[:-1]]
-            deadline = time.monotonic() + 0.5
-            while time.monotonic() < deadline:
-                rclpy.spin_once(node, timeout_sec=0.02)
-            self.assertEqual(before, [counts[t] for t in topics[:-1]])
-            proc_output.assertWaitFor('Footprint publishing interrupted:', process=standalone)
-            angle = 0.0
-            self.assertTrue(wait(lambda: all(
-                abs(bounds(messages[t])[1] - 2.0) < 0.001 for t in topics)))
-            proc_output.assertWaitFor('Footprint publishing resumed', process=standalone)
-            # Release Nav2's update thread and plugins before process shutdown on every distro.
-            for transition in [4, 2, 5]:  # deactivate, cleanup, unconfigured shutdown
-                request = ChangeState.Request()
-                request.transition.id = transition
-                future = client.call_async(request)
-                self.assertTrue(wait(future.done))
-                self.assertTrue(future.result().success)
-        finally:
-            node.destroy_node()
+    def transition_costmap(self, *transitions):
+        for transition in transitions:
+            request = ChangeState.Request()
+            request.transition.id = transition
+            self.assertTrue(self.call(self.costmap_client, request).success)
+
+    def wait_for_bound(self, topics, index, expected):
+        self.assertTrue(self.wait(lambda: all(
+            t in self.messages and abs(bounds(self.messages[t])[index] - expected) < 0.001
+            for t in topics)))
+
+    # Without joint TF no publisher may emit a partial base-only hull.
+    def check_missing_tf_withholds_footprint(self, proc_output, standalone):
+        self.spin_without_joints(2.4)
+        self.assertNotIn('/costmap/footprint', self.messages)
+        self.assertNotIn('/composed_footprint', self.messages)
+        proc_output.assertWaitFor('Waiting for first valid footprint:', process=standalone)
+        proc_output.assertWaitFor('Footprint still withheld after', process=standalone)
+
+    def activate_costmap(self):
+        self.assertTrue(self.wait(self.costmap_found))
+        self.transition_costmap(1, 3)  # configure, activate
+
+    def check_lifecycle_manager_bonds(self):
+        client = self.node.create_client(Trigger, '/test_manager/is_active')
+        self.assertTrue(self.call(client, Trigger.Request()).success,
+                        'Nav2 manager failed to form lifecycle bonds')
+
+    # All nodes and the Nav2 costmap must follow the arm from +x to +y.
+    def check_footprint_follows_joint(self, proc_output, standalone):
+        for angle, index, expected in [(0.0, 1, [-0.5, 2.0, -0.5, 0.5]),
+                                       (math.pi / 2, 3, [-0.5, 0.5, -0.5, 2.0])]:
+            self.angle = angle
+            self.wait_for_bound(ALL_TOPICS, index, 2.0)
+            for topic in ALL_TOPICS:
+                for actual, value in zip(bounds(self.messages[topic]), expected):
+                    self.assertAlmostEqual(actual, value, places=3)
+        proc_output.assertWaitFor('Footprint publishing started', process=standalone)
+
+    # Runtime padding must reach the real Nav2 costmap without restarting either node.
+    def check_runtime_padding_reaches_costmap(self):
+        client = self.node.create_client(
+            SetParametersAtomically, '/standalone/set_parameters_atomically')
+        for padding in [0.05, 0.0]:
+            request = SetParametersAtomically.Request()
+            request.parameters = [
+                Parameter('footprint_padding', value=padding).to_parameter_msg()]
+            self.assertTrue(self.call(client, request).result.successful)
+            self.wait_for_bound(['/costmap/footprint', NAV2_TOPIC], 3, 2.0 + padding)
+
+    # Stop joint updates, verify publication stops, then resume them.
+    def check_stale_tf_stops_publishing_until_recovery(self, proc_output, standalone):
+        self.spin_without_joints(0.7)  # Drain in-flight samples.
+        before = [self.counts[t] for t in NODE_TOPICS]
+        self.spin_without_joints(0.5)
+        self.assertEqual(before, [self.counts[t] for t in NODE_TOPICS])
+        proc_output.assertWaitFor('Footprint publishing interrupted:', process=standalone)
+        self.angle = 0.0
+        self.wait_for_bound(ALL_TOPICS, 1, 2.0)
+        proc_output.assertWaitFor('Footprint publishing resumed', process=standalone)
+
+    # Startup is slow, so one test runs all steps. A failure's traceback names the step.
+    def test_dynamic_geometry_and_nav2(self, proc_output, standalone):
+        self.check_missing_tf_withholds_footprint(proc_output, standalone)
+        self.activate_costmap()
+        self.check_lifecycle_manager_bonds()
+        self.check_footprint_follows_joint(proc_output, standalone)
+        self.check_runtime_padding_reaches_costmap()
+        self.check_stale_tf_stops_publishing_until_recovery(proc_output, standalone)
+        # Release Nav2's update thread and plugins before process shutdown on every distro.
+        self.transition_costmap(4, 2, 5)  # deactivate, cleanup, unconfigured shutdown
 
 
 @launch_testing.post_shutdown_test()
