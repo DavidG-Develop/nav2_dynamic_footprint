@@ -49,7 +49,7 @@ protected:
 TEST_F(ParametersLifecycle, RejectedAtomicUpdatesHaveNoSideEffects)
 {
   auto node = std::make_shared<DynamicFootprint>(options());
-  const std::vector<double> invalid = {0, -1, 1001,
+  const std::vector<double> invalid = {0, -1, 1e-10, 0.99, 1001,
     std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()};
   for (const double rate : invalid) {
     EXPECT_FALSE(
@@ -377,7 +377,7 @@ TEST_F(ParametersLifecycle, OnlyLatestCommittedTuningChangesPublishing)
   executor.add_node(node);
   executor.add_node(observer);
   // Queue multiple events before spinning: historical payloads must not overwrite current values.
-  ASSERT_TRUE(node->set_parameters_atomically({rclcpp::Parameter("publish_rate", 0.1)}).successful);
+  ASSERT_TRUE(node->set_parameters_atomically({rclcpp::Parameter("publish_rate", 1.0)}).successful);
   ASSERT_TRUE(
     node->set_parameters_atomically(
       {rclcpp::Parameter(
@@ -386,7 +386,7 @@ TEST_F(ParametersLifecycle, OnlyLatestCommittedTuningChangesPublishing)
   EXPECT_FALSE(
     node->set_parameters_atomically(
   {
-    rclcpp::Parameter("publish_rate", 0.1),
+    rclcpp::Parameter("publish_rate", 1.0),
     rclcpp::Parameter("transform_tolerance", -1.0)}).successful);
   spin_for(executor, 1000ms);
   EXPECT_GT(count, 15u);

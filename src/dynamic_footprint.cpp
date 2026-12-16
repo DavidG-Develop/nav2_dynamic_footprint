@@ -99,10 +99,10 @@ void check_dimension(double value)
 
 void validate_tuning(double rate, double age, double padding)
 {
-  if (!std::isfinite(rate) || rate <= 0.0 || rate > 1000.0 ||
+  if (!std::isfinite(rate) || rate < 1.0 || rate > 1000.0 ||
     !std::isfinite(age) || age <= 0.0)
   {
-    throw std::invalid_argument("publish_rate must be in (0, 1000] and transform_tolerance > 0");
+    throw std::invalid_argument("publish_rate must be in [1, 1000] and transform_tolerance > 0");
   }
   if (!std::isfinite(padding) || padding < 0.0) {
     throw std::invalid_argument("footprint_padding must be finite and >= 0");

@@ -15,6 +15,7 @@
     # Default to a convex hull. Enable to preserve gaps between connected collision shapes.
     # Nav2 footprint clearing can erase obstacles in these gaps.
     enable_concave: false
+    # Hz, from 1 to 1000.
     publish_rate: 10.0
     # Maximum TF offset from the node clock in seconds, past or future.
     transform_tolerance: 0.5

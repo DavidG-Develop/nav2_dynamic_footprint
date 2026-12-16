@@ -60,7 +60,7 @@ footprint_topic | dynamic_footprint
 use_stamped_polygon | false
 primitive_segments | 16
 enable_concave | false
-publish_rate | 10.0 Hz
+publish_rate | 10.0 Hz (1–1000)
 transform_tolerance | 0.5 s
 footprint_padding | 0.0 m
 
