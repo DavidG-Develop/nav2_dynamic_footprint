@@ -6,6 +6,14 @@
 
 namespace nav2_dynamic_footprint
 {
+namespace
+{
+double cross(const Point & a, const Point & b, const Point & c)
+{
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+}  // namespace
+
 std::vector<Point> convex_hull(std::vector<Point> points)
 {
   std::vector<Point> hull;
@@ -32,9 +40,6 @@ void convex_hull(std::vector<Point> & points, std::vector<Point> & hull)
       points.begin(), points.end(), [](const Point & a, const Point & b) {
         return a.x == b.x && a.y == b.y;
       }), points.end());
-  const auto cross = [](const Point & a, const Point & b, const Point & c) {
-      return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    };
   hull.clear();
   for (const auto & p : points) {
     while (hull.size() >= 2 && cross(hull[hull.size() - 2], hull.back(), p) <= 0.0) {
@@ -84,6 +89,11 @@ void pad_convex_polygon(
     const auto & previous = polygon[(i + polygon.size() - 1) % polygon.size()];
     const auto & point = polygon[i];
     const auto & next = polygon[(i + 1) % polygon.size()];
+    // Use the hull's orientation test before normalization can round a shallow turn to zero.
+    const double orientation = cross(previous, point, next);
+    if (!std::isfinite(orientation) || orientation <= 0.0) {
+      throw std::invalid_argument("Padding requires a strictly convex counterclockwise polygon");
+    }
     const double incoming_length = std::hypot(point.x - previous.x, point.y - previous.y);
     const double outgoing_length = std::hypot(next.x - point.x, next.y - point.y);
     const Point incoming{
@@ -92,8 +102,9 @@ void pad_convex_polygon(
       (next.x - point.x) / outgoing_length, (next.y - point.y) / outgoing_length};
     const double turn = incoming.x * outgoing.y - incoming.y * outgoing.x;
     const double dot = incoming.x * outgoing.x + incoming.y * outgoing.y;
-    if (!std::isfinite(turn) || turn <= 0.0) {
-      throw std::invalid_argument("Padding requires a strictly convex counterclockwise polygon");
+    // Only the sharp-corner formula divides by the normalized turn.
+    if (dot < 0.0 && !(turn > 0.0)) {
+      throw std::invalid_argument("Cannot resolve sharp corner for padding");
     }
     // Intersect adjacent outward-offset lines. Avoid cancellation at shallow or sharp turns.
     const Point offset = dot >= 0.0 ?

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -78,6 +79,42 @@ TEST(Geometry, PaddingProvidesEdgeClearanceForRotatedAndAcutePolygons)
   }
 }
 
+// Flush boxes can leave shallow hull corners whose normalized directions round to parallel.
+TEST(Geometry, PaddingPreservesClearanceAcrossRotatedFlushBoxes)
+{
+  using namespace nav2_dynamic_footprint;
+  for (const int count : {3, 50}) {
+    for (int step = 0; step < 100; ++step) {
+      SCOPED_TRACE(::testing::Message() << "boxes=" << count << " step=" << step);
+      const double yaw = step * 2.0 * std::acos(-1.0) / 100.0;
+      const double c = std::cos(yaw);
+      const double s = std::sin(yaw);
+      std::vector<Point> points;
+      for (int i = 0; i < count; ++i) {
+        for (const double side : {-0.5, 0.5}) {
+          const double x = (i + side - (count - 1) * 0.5) / count;
+          for (const double y : {-0.5, 0.5}) {
+            points.push_back({c * x - s * y, s * x + c * y});
+          }
+        }
+      }
+      const auto hull = convex_hull(points);
+      const auto padded = pad_convex_polygon(hull, 0.05);
+      ASSERT_EQ(padded.size(), hull.size());
+      // In the original frame the four outer corners must reach the padded square.
+      for (const double x : {-0.55, 0.55}) {
+        for (const double y : {-0.55, 0.55}) {
+          double distance = std::numeric_limits<double>::infinity();
+          for (const auto & p : padded) {
+            distance = std::min(distance, std::hypot(c * p.x + s * p.y - x, c * p.y - s * p.x - y));
+          }
+          EXPECT_LT(distance, 1e-10);
+        }
+      }
+    }
+  }
+}
+
 // Reject invalid padding values and polygons that violate the padding preconditions.
 TEST(Geometry, PaddingRejectsInvalidInputs)
 {
@@ -88,6 +125,8 @@ TEST(Geometry, PaddingRejectsInvalidInputs)
   {
     EXPECT_THROW(pad_convex_polygon(hull, padding), std::invalid_argument);
   }
+  const std::vector<Point> dent{{0, 0}, {1, 1e-12}, {2, 0}, {2, 1}, {0, 1}};
+  EXPECT_THROW(pad_convex_polygon(dent, 0.1), std::invalid_argument);
   EXPECT_THROW(pad_convex_polygon({}, 0.1), std::invalid_argument);
   EXPECT_THROW(pad_convex_polygon({{0, 0}, {0, 1}, {1, 0}}, 0.1), std::invalid_argument);
   EXPECT_THROW(pad_convex_polygon({{0, 0}, {1, 0}, {2, 0}}, 0.1), std::invalid_argument);
