@@ -97,7 +97,8 @@ increase CPU usage depending on robot geometry and configuration.*
 polygons for spheres and prisms for cylinders. More sides give a tighter fit at
 higher computational cost. Meshes cache 3D hull vertices when loaded.
 
-Missing or stale TF withholds the entire update. Nav2 retains
+Missing TF, or TF more than `max_transform_age` behind or ahead of the node clock,
+withholds the entire update. Nav2 retains
 its previous footprint. Logs report
 startup waiting, persistent failures, publishing interruptions, and recovery.
 

@@ -130,15 +130,29 @@ TEST_F(Transforms, MissingTransformBlocksPartialFootprint)
   expect_x_bounds(-2.5, 3.5);
 }
 
-// A future transform must block publication until the clock reaches its timestamp.
-TEST_F(Transforms, FutureTransformRecoversWhenClockCatchesUp)
+// Accept a transform ahead of the clock by less than max_transform_age (30 s).
+TEST_F(Transforms, PublishesTransformSlightlyAheadOfClock)
 {
-  const auto future_stamp = test_node->now() + rclcpp::Duration::from_seconds(1);
+  const auto future_stamp = test_node->now() + rclcpp::Duration::from_seconds(15);
   static_tf_broadcaster.sendTransform(make_transform("left", -2, test_node->now()));
   tf_broadcaster.sendTransform(make_transform("right", 3, future_stamp));
   ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
-  EXPECT_GE(test_node->now(), future_stamp);
+  EXPECT_LT(test_node->now(), future_stamp);
   EXPECT_EQ(rclcpp::Time(footprints.front()->header.stamp), future_stamp);
+  expect_x_bounds(-2.5, 3.5);
+}
+
+// A stamp too far ahead, such as wall time in simulation, must not hold a footprint forever.
+TEST_F(Transforms, WithholdsTransformFarAheadOfClock)
+{
+  const auto future_stamp = test_node->now() + rclcpp::Duration::from_seconds(60);
+  static_tf_broadcaster.sendTransform(make_transform("left", -2, test_node->now()));
+  tf_broadcaster.sendTransform(make_transform("right", 3, future_stamp));
+  ASSERT_FALSE(wait_until([this]() {return !footprints.empty();}, 500ms));
+  // Raising the limit publishes it, so the age check was the only blocker.
+  const rclcpp::Parameter limit("max_transform_age", 120.0);
+  ASSERT_TRUE(footprint_node->set_parameter(limit).successful);
+  ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
   expect_x_bounds(-2.5, 3.5);
 }
 

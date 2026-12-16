@@ -394,11 +394,13 @@ void FootprintNode<NodeT>::update()
       // TF returns zero for entirely static chains, which never expire.
       if (latest_stamp.nanoseconds() != 0) {
         const double age = (stamp - latest_stamp).seconds();
-        if (age < 0.0) {
+        // Clock skew can put TF slightly ahead. Apply the same limit in both directions.
+        if (age < -max_transform_age_) {
           throw std::runtime_error(
                   "Collision TF for " + collision.frame + " is " +
-                  std::to_string(-age) + " s ahead of the node clock; check clock synchronization "
-                  "and use_sim_time");
+                  std::to_string(-age) + " s ahead of the node clock; max_transform_age=" +
+                  std::to_string(max_transform_age_) +
+                  " s; check clock synchronization and use_sim_time");
         }
         if (age > max_transform_age_) {
           throw std::runtime_error(
