@@ -637,7 +637,10 @@ DynamicFootprintLifecycle::DynamicFootprintLifecycle(const rclcpp::NodeOptions &
   preshutdown_callback_ = std::make_unique<rclcpp::PreShutdownCallbackHandle>(
     get_node_base_interface()->get_context()->add_pre_shutdown_callback(
       [this]() {
-        on_cleanup(get_current_state());
+        // The executor may still be in a TF callback. The destructor releases the TF buffer.
+        std::lock_guard<std::recursive_mutex> lock(lifecycle_mutex_);
+        deactivate_runtime();
+        bond_.reset();
       }));
 }
 
