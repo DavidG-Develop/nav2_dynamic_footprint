@@ -61,16 +61,16 @@ use_stamped_polygon | false
 primitive_segments | 16
 enable_concave | false
 publish_rate | 10.0 Hz
-max_transform_age | 0.5 s
+transform_tolerance | 0.5 s
 footprint_padding | 0.0 m
 
-You can change `enable_concave`, `publish_rate`, `max_transform_age`, and
+You can change `enable_concave`, `publish_rate`, `transform_tolerance`, and
 `footprint_padding` at runtime. Frame, topic, message type, and description-source
 parameters are read-only.
 
 ```bash
 ros2 param set /dynamic_footprint publish_rate 20.0
-ros2 param set /dynamic_footprint max_transform_age 0.3
+ros2 param set /dynamic_footprint transform_tolerance 0.3
 ros2 param set /dynamic_footprint footprint_padding 0.05
 ```
 The public `convex_hull(std::vector<Point>)` API returns a counterclockwise hull
@@ -97,7 +97,7 @@ increase CPU usage depending on robot geometry and configuration.*
 polygons for spheres and prisms for cylinders. More sides give a tighter fit at
 higher computational cost. Meshes cache 3D hull vertices when loaded.
 
-Missing TF, or TF more than `max_transform_age` behind or ahead of the node clock,
+Missing TF, or TF more than `transform_tolerance` behind or ahead of the node clock,
 withholds the entire update. Nav2 retains
 its previous footprint. Logs report
 startup waiting, persistent failures, publishing interruptions, and recovery.

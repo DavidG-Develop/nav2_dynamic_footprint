@@ -72,7 +72,7 @@ private:
   bool use_stamped_polygon_{false};
   std::string base_frame_;
   double publish_rate_{10.0};
-  double max_transform_age_{0.5};
+  double transform_tolerance_{0.5};
   double footprint_padding_{0.0};
   std::vector<Point> unit_ring_;
   struct FixedGeometry

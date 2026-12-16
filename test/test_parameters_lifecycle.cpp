@@ -63,9 +63,9 @@ TEST_F(ParametersLifecycle, RejectedAtomicUpdatesHaveNoSideEffects)
       node->set_parameters_atomically(
     {
       rclcpp::Parameter("publish_rate", 20.0),
-      rclcpp::Parameter("max_transform_age", age)}).successful);
+      rclcpp::Parameter("transform_tolerance", age)}).successful);
     EXPECT_DOUBLE_EQ(node->get_parameter("publish_rate").as_double(), 10.0);
-    EXPECT_DOUBLE_EQ(node->get_parameter("max_transform_age").as_double(), 0.5);
+    EXPECT_DOUBLE_EQ(node->get_parameter("transform_tolerance").as_double(), 0.5);
   }
   for (const auto & parameter : {
     rclcpp::Parameter("base_frame", "other"),
@@ -316,7 +316,7 @@ TEST_F(ParametersLifecycle, TransformAgeChangesAffectPublication)
       "<collision><geometry><box size='1 1 1'/></geometry></collision></link>"
       "<joint name='test_joint' type='fixed'><parent link='base_link'/>"
       "<child link='threshold_link'/></joint></robot>"));
-  config.append_parameter_override("max_transform_age", 0.1);
+  config.append_parameter_override("transform_tolerance", 0.1);
   config.append_parameter_override("use_stamped_polygon", true);
   auto node = std::make_shared<DynamicFootprint>(config);
   auto source = std::make_shared<rclcpp::Node>("age_test_source");
@@ -347,7 +347,7 @@ TEST_F(ParametersLifecycle, TransformAgeChangesAffectPublication)
   ASSERT_TRUE(
     node->set_parameters_atomically(
   {
-    rclcpp::Parameter("max_transform_age", 1.0)}).successful);
+    rclcpp::Parameter("transform_tolerance", 1.0)}).successful);
   spin_for(executor, 500ms);
   ASSERT_GT(count, 0u);
   ASSERT_TRUE(received);
@@ -358,7 +358,7 @@ TEST_F(ParametersLifecycle, TransformAgeChangesAffectPublication)
   ASSERT_TRUE(
     node->set_parameters_atomically(
   {
-    rclcpp::Parameter("max_transform_age", 0.1)}).successful);
+    rclcpp::Parameter("transform_tolerance", 0.1)}).successful);
   spin_for(executor, 100ms);
   const auto stopped = count;
   spin_for(executor, 300ms);
@@ -387,7 +387,7 @@ TEST_F(ParametersLifecycle, OnlyLatestCommittedTuningChangesPublishing)
     node->set_parameters_atomically(
   {
     rclcpp::Parameter("publish_rate", 0.1),
-    rclcpp::Parameter("max_transform_age", -1.0)}).successful);
+    rclcpp::Parameter("transform_tolerance", -1.0)}).successful);
   spin_for(executor, 1000ms);
   EXPECT_GT(count, 15u);
   EXPECT_DOUBLE_EQ(node->get_parameter("publish_rate").as_double(), 50.0);

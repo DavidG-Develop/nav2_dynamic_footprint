@@ -42,7 +42,7 @@ protected:
     rclcpp::NodeOptions options;
     options.append_parameter_override("robot_description", urdf);
     options.append_parameter_override("use_stamped_polygon", true);
-    options.append_parameter_override("max_transform_age", 30.0);
+    options.append_parameter_override("transform_tolerance", 30.0);
     options.append_parameter_override("publish_rate", 20.0);
     footprint_node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(options);
     footprint_subscription = test_node->create_subscription<PolygonStamped>(
@@ -130,7 +130,7 @@ TEST_F(Transforms, MissingTransformBlocksPartialFootprint)
   expect_x_bounds(-2.5, 3.5);
 }
 
-// Accept a transform ahead of the clock by less than max_transform_age (30 s).
+// Accept a transform ahead of the clock by less than transform_tolerance (30 s).
 TEST_F(Transforms, PublishesTransformSlightlyAheadOfClock)
 {
   const auto future_stamp = test_node->now() + rclcpp::Duration::from_seconds(15);
@@ -150,7 +150,7 @@ TEST_F(Transforms, WithholdsTransformFarAheadOfClock)
   tf_broadcaster.sendTransform(make_transform("right", 3, future_stamp));
   ASSERT_FALSE(wait_until([this]() {return !footprints.empty();}, 500ms));
   // Raising the limit publishes it, so the age check was the only blocker.
-  const rclcpp::Parameter limit("max_transform_age", 120.0);
+  const rclcpp::Parameter limit("transform_tolerance", 120.0);
   ASSERT_TRUE(footprint_node->set_parameter(limit).successful);
   ASSERT_TRUE(wait_until([this]() {return !footprints.empty();}));
   expect_x_bounds(-2.5, 3.5);

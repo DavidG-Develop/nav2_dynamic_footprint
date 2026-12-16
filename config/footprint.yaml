@@ -17,6 +17,6 @@
     enable_concave: false
     publish_rate: 10.0
     # Maximum TF offset from the node clock in seconds, past or future.
-    max_transform_age: 0.5
+    transform_tolerance: 0.5
     # Outward edge offset in metres; set Nav2 costmap padding to 0.0 to avoid adding it again.
     footprint_padding: 0.0

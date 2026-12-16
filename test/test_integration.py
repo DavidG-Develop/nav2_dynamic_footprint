@@ -30,11 +30,11 @@ URDF = """<robot name="test">
 
 @pytest.mark.launch_test
 def generate_test_description():
-    parameters = {'robot_description': URDF, 'max_transform_age': 0.2}
+    parameters = {'robot_description': URDF, 'transform_tolerance': 0.2}
     standalone = Node(
         package='nav2_dynamic_footprint', executable='dynamic_footprint_node',
         name='standalone', parameters=[{
-            'max_transform_age': 0.2, 'footprint_topic': '/costmap/footprint'}])
+            'transform_tolerance': 0.2, 'footprint_topic': '/costmap/footprint'}])
     container = ComposableNodeContainer(
         name='test_container', namespace='', package='rclcpp_components',
         executable='component_container', composable_node_descriptions=[ComposableNode(
@@ -43,7 +43,7 @@ def generate_test_description():
             parameters=[parameters, {'footprint_topic': '/composed_footprint'}]), ComposableNode(
             package='nav2_dynamic_footprint',
             plugin='nav2_dynamic_footprint::DynamicFootprintLifecycle', name='managed_component',
-            parameters=[{'max_transform_age': 0.2,
+            parameters=[{'transform_tolerance': 0.2,
                          'footprint_topic': '/managed_component_footprint'}])])
     managed_standalone = Node(
         package='nav2_dynamic_footprint', executable='dynamic_footprint_lifecycle_node',

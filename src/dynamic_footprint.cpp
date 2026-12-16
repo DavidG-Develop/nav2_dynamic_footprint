@@ -102,7 +102,7 @@ void validate_tuning(double rate, double age, double padding)
   if (!std::isfinite(rate) || rate <= 0.0 || rate > 1000.0 ||
     !std::isfinite(age) || age <= 0.0)
   {
-    throw std::invalid_argument("publish_rate must be in (0, 1000] and max_transform_age > 0");
+    throw std::invalid_argument("publish_rate must be in (0, 1000] and transform_tolerance > 0");
   }
   if (!std::isfinite(padding) || padding < 0.0) {
     throw std::invalid_argument("footprint_padding must be finite and >= 0");
@@ -136,7 +136,7 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
   }
   this->template declare_parameter<bool>("enable_concave", false);
   this->template declare_parameter<double>("publish_rate", 10.0);
-  this->template declare_parameter<double>("max_transform_age", 0.5);
+  this->template declare_parameter<double>("transform_tolerance", 0.5);
   this->template declare_parameter<double>("footprint_padding", 0.0);
   validation_callback_ = this->add_on_set_parameters_callback(
     [this](const std::vector<rclcpp::Parameter> & parameters) {
@@ -144,13 +144,13 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
       rcl_interfaces::msg::SetParametersResult result;
       result.successful = true;
       double rate = this->get_parameter("publish_rate").as_double();
-      double age = this->get_parameter("max_transform_age").as_double();
+      double age = this->get_parameter("transform_tolerance").as_double();
       double padding = this->get_parameter("footprint_padding").as_double();
       try {
         for (const auto & parameter : parameters) {
           if (parameter.get_name() == "publish_rate") {
             rate = parameter.as_double();
-          } else if (parameter.get_name() == "max_transform_age") {
+          } else if (parameter.get_name() == "transform_tolerance") {
             age = parameter.as_double();
           } else if (parameter.get_name() == "footprint_padding") {
             padding = parameter.as_double();
@@ -177,18 +177,18 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
             if (parameter.name == "footprint_padding" || parameter.name == "enable_concave") {
               return true;
             }
-            return parameter.name == "publish_rate" || parameter.name == "max_transform_age";
+            return parameter.name == "publish_rate" || parameter.name == "transform_tolerance";
           });
       };
       if (!tuning_changed(event->new_parameters) && !tuning_changed(event->changed_parameters)) {
         return;
       }
       const auto parameters = this->get_parameters(
-        {"publish_rate", "max_transform_age", "footprint_padding", "enable_concave"});
+        {"publish_rate", "transform_tolerance", "footprint_padding", "enable_concave"});
       std::lock_guard<std::recursive_mutex> lock(mutex_);
       const bool rate_changed = publish_rate_ != parameters[0].as_double();
       publish_rate_ = parameters[0].as_double();
-      max_transform_age_ = parameters[1].as_double();
+      transform_tolerance_ = parameters[1].as_double();
       footprint_padding_ = parameters[2].as_double();
       enable_concave_ = parameters[3].as_bool();
       if (active_ && rate_changed) {
@@ -208,9 +208,9 @@ void FootprintNode<NodeT>::configure_runtime()
   enable_concave_ = this->get_parameter("enable_concave").as_bool();
   use_stamped_polygon_ = this->get_parameter("use_stamped_polygon").as_bool();
   publish_rate_ = this->get_parameter("publish_rate").as_double();
-  max_transform_age_ = this->get_parameter("max_transform_age").as_double();
+  transform_tolerance_ = this->get_parameter("transform_tolerance").as_double();
   footprint_padding_ = this->get_parameter("footprint_padding").as_double();
-  validate_tuning(publish_rate_, max_transform_age_, footprint_padding_);
+  validate_tuning(publish_rate_, transform_tolerance_, footprint_padding_);
   if (base_frame_.empty() || topic.empty() || description_topic.empty()) {
     throw std::invalid_argument("Frame and topic names must not be empty");
   }
@@ -395,18 +395,18 @@ void FootprintNode<NodeT>::update()
       if (latest_stamp.nanoseconds() != 0) {
         const double age = (stamp - latest_stamp).seconds();
         // Clock skew can put TF slightly ahead. Apply the same limit in both directions.
-        if (age < -max_transform_age_) {
+        if (age < -transform_tolerance_) {
           throw std::runtime_error(
                   "Collision TF for " + collision.frame + " is " +
-                  std::to_string(-age) + " s ahead of the node clock; max_transform_age=" +
-                  std::to_string(max_transform_age_) +
+                  std::to_string(-age) + " s ahead of the node clock; transform_tolerance=" +
+                  std::to_string(transform_tolerance_) +
                   " s; check clock synchronization and use_sim_time");
         }
-        if (age > max_transform_age_) {
+        if (age > transform_tolerance_) {
           throw std::runtime_error(
                   "Collision TF for " + collision.frame + " is " +
-                  std::to_string(age) + " s old; max_transform_age=" +
-                  std::to_string(max_transform_age_) + " s");
+                  std::to_string(age) + " s old; transform_tolerance=" +
+                  std::to_string(transform_tolerance_) + " s");
         }
         if (!dynamic_transform || latest_stamp < query) {
           query = latest_stamp;
