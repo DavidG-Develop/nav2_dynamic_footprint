@@ -14,9 +14,9 @@ struct Point
 };
 
 // Returns a counterclockwise hull without a repeated closing point.
-// Rejects non-finite coordinates and degenerate polygons.
+// Snaps coordinates to 1 nm. Rejects non-finite coordinates and degenerate polygons.
 std::vector<Point> convex_hull(std::vector<Point> points);
-// Reuse storage; sorts and deduplicates points in place. Input and output must not alias.
+// Reuse storage; snaps, sorts and deduplicates points in place. Input and output must not alias.
 void convex_hull(std::vector<Point> & points, std::vector<Point> & hull);
 
 // Keep disconnected components and holes until moving elements have been added.

@@ -26,10 +26,12 @@ void convex_hull(std::vector<Point> & points, std::vector<Point> & hull)
   if (&points == &hull) {
     throw std::invalid_argument("Hull input and output must not alias");
   }
-  for (const auto & p : points) {
+  for (auto & p : points) {
     if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
       throw std::invalid_argument("Non-finite footprint coordinate");
     }
+    // Snap to 1 nm. Rounding can split a shared corner into an edge with a meaningless direction.
+    p = {std::round(p.x * 1e9) / 1e9, std::round(p.y * 1e9) / 1e9};
   }
   std::sort(
     points.begin(), points.end(), [](const Point & a, const Point & b) {

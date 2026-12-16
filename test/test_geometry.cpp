@@ -108,9 +108,43 @@ TEST(Geometry, PaddingPreservesClearanceAcrossRotatedFlushBoxes)
           for (const auto & p : padded) {
             distance = std::min(distance, std::hypot(c * p.x + s * p.y - x, c * p.y - s * p.x - y));
           }
-          EXPECT_LT(distance, 1e-10);
+          EXPECT_LT(distance, 5e-9);  // Includes 1 nm snapping.
         }
       }
+    }
+  }
+}
+
+// Corners shared by two links differ only by rounding and must not add edges or block padding.
+TEST(Geometry, PaddingMergesCornersSharedByStackedBoxes)
+{
+  using namespace nav2_dynamic_footprint;
+  const double pi = std::acos(-1.0);
+  for (int step = 0; step < 4000; ++step) {
+    SCOPED_TRACE(::testing::Message() << "step=" << step);
+    const double yaw = step * 2.0 * pi / 4000.0;
+    std::vector<Point> points;
+    // The upper box is mounted at 90 degrees with swapped sides, so both outlines coincide.
+    for (const bool upper : {false, true}) {
+      const double angle = upper ? yaw + pi / 2.0 : yaw;
+      const double half_x = upper ? 0.2 : 0.3;
+      const double half_y = upper ? 0.3 : 0.2;
+      for (const double x : {-half_x, half_x}) {
+        for (const double y : {-half_y, half_y}) {
+          points.push_back(
+            {0.1 + std::cos(angle) * x - std::sin(angle) * y,
+              0.2 + std::sin(angle) * x + std::cos(angle) * y});
+        }
+      }
+    }
+    std::vector<Point> padded;
+    ASSERT_NO_THROW(padded = pad_convex_polygon(convex_hull(points), 0.05));
+    ASSERT_EQ(padded.size(), 4u);
+    for (const auto & p : padded) {
+      const double x = std::cos(yaw) * (p.x - 0.1) + std::sin(yaw) * (p.y - 0.2);
+      const double y = std::cos(yaw) * (p.y - 0.2) - std::sin(yaw) * (p.x - 0.1);
+      ASSERT_NEAR(std::abs(x), 0.35, 5e-9);
+      ASSERT_NEAR(std::abs(y), 0.25, 5e-9);
     }
   }
 }
