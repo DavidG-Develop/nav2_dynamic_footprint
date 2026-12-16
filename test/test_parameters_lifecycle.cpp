@@ -10,6 +10,7 @@
 
 #include "lifecycle_msgs/msg/state.hpp"
 #include "nav2_dynamic_footprint/dynamic_footprint.hpp"
+#include "rcl_interfaces/msg/log.hpp"
 #include "tf2_ros/transform_broadcaster.hpp"
 
 using namespace std::chrono_literals;
@@ -304,6 +305,54 @@ TEST_F(ParametersLifecycle, MultipleCollisionsFollowTheirLinkTransform)
   offset = 3.0;
   spin_for(executor, 500ms);
   check_bounds();
+}
+
+// Keep warning while no valid robot_description is available, and report recovery.
+TEST_F(ParametersLifecycle, MissingOrInvalidDescriptionIsReported)
+{
+  auto observer = std::make_shared<rclcpp::Node>("description_observer");
+  std::vector<std::string> logs;
+  auto log_subscription = observer->create_subscription<rcl_interfaces::msg::Log>(
+    "/rosout", rclcpp::RosoutQoS(), [&](rcl_interfaces::msg::Log::ConstSharedPtr msg) {
+      if (msg->name == "dynamic_footprint") {
+        logs.push_back(msg->msg);
+      }
+    });
+  auto publisher = observer->create_publisher<std_msgs::msg::String>(
+    "robot_description", rclcpp::QoS(1).reliable().transient_local());
+  const auto publish = [&](const std::string & urdf) {
+      logs.clear();
+      std_msgs::msg::String msg;
+      msg.data = urdf;
+      publisher->publish(msg);
+    };
+  auto node = std::make_shared<DynamicFootprint>();
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+  executor.add_node(observer);
+  const auto logged = [&](const std::string & text) {
+      const auto deadline = std::chrono::steady_clock::now() + 5s;
+      while (std::chrono::steady_clock::now() < deadline) {
+        executor.spin_once(10ms);
+        if (std::any_of(
+            logs.begin(), logs.end(), [&text](const auto & log) {
+              return log.find(text) != std::string::npos;
+            }))
+        {
+          return true;
+        }
+      }
+      return false;
+    };
+  const std::string reason = "no valid robot_description received";
+  EXPECT_TRUE(logged("Waiting for first valid footprint: " + reason));
+  EXPECT_TRUE(logged("Footprint still withheld after"));
+  publish(description);
+  EXPECT_TRUE(logged("Footprint publishing started"));
+  publish("invalid");
+  EXPECT_TRUE(logged("Footprint publishing interrupted: " + reason));
+  publish(description);
+  EXPECT_TRUE(logged("Footprint publishing resumed"));
 }
 
 // Gate publication by TF age and preserve the geometry timestamp in stamped messages.

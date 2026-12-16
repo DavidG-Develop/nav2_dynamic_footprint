@@ -97,10 +97,9 @@ increase CPU usage depending on robot geometry and configuration.*
 polygons for spheres and prisms for cylinders. More sides give a tighter fit at
 higher computational cost. Meshes cache 3D hull vertices when loaded.
 
-Missing TF, or TF more than `transform_tolerance` behind or ahead of the node clock,
-withholds the entire update. Nav2 retains
-its previous footprint. Logs report
-startup waiting, persistent failures, publishing interruptions, and recovery.
+A missing or invalid robot description, missing TF, or TF more than
+`transform_tolerance` behind or ahead of the node clock withholds the entire
+update. Nav2 retains its previous footprint. Logs report startup waiting, persistent failures, publishing interruptions, and recovery.
 
 `footprint_padding` offsets each hull edge outward in metres, with conservative
 mitered corners. It must be finite and nonnegative; zero preserves the original hull.

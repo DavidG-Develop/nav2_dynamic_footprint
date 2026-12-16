@@ -360,7 +360,11 @@ template<typename NodeT>
 void FootprintNode<NodeT>::update()
 {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
-  if (!active_ || collisions_.empty()) {
+  if (!active_) {
+    return;
+  }
+  if (collisions_.empty()) {
+    report_failure("no valid robot_description received");
     return;
   }
   try {
