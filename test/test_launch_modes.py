@@ -1,4 +1,5 @@
 """Exercise every launch mode, including loading into an existing container."""
+import json
 import math
 from pathlib import Path
 import tempfile
@@ -15,7 +16,10 @@ import launch_testing.actions
 import launch_testing.asserts
 from lifecycle_msgs.srv import ChangeState
 import pytest
+from rcl_interfaces.srv import GetParameters
 import rclpy
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import String
 
 
 MODES = [
@@ -27,34 +31,50 @@ MODES = [
     ('managed_existing', True, True, True),
 ]
 
+DEFAULT_MODES = [('default_standalone', False), ('default_component', True)]
+
 
 @pytest.mark.launch_test
 def generate_test_description():
     temporary = tempfile.TemporaryDirectory(prefix='footprint-launch-test-')
-    urdf = Path(temporary.name) / 'robot.urdf'
     base = "<collision><geometry><box size='2 1 1'/></geometry></collision>"
     arms = ''.join(
         f"<collision><origin xyz='0.8 {side * 0.8} 0' rpy='0 0 {side * math.pi / 4}'/>"
         "<geometry><box size='2 0.2 0.2'/></geometry></collision>" for side in (-1, 1))
-    dual_arm_urdf = Path(temporary.name) / 'dual_arm.urdf'
-    for path, collisions in [(urdf, base), (dual_arm_urdf, base + arms)]:
-        path.write_text(f"<robot name='test'><link name='base_link'>{collisions}</link></robot>")
     launch_file = Path(__file__).resolve().parents[1] / 'launch' / 'dynamic_footprint.launch.py'
     actions = [ComposableNodeContainer(
         package='rclcpp_components', executable='component_container',
         name='shared_container', namespace='')]
     for name, lifecycle, composed, existing in MODES:
+        collisions = base + arms if existing else base
+        params_file = Path(temporary.name) / f'{name}.yaml'
+        # JSON is valid YAML.
+        params_file.write_text(json.dumps({'/**': {'ros__parameters': {
+            'robot_description':
+                f"<robot name='test'><link name='base_link'>{collisions}</link></robot>",
+            'use_stamped_polygon': lifecycle or composed,
+            'enable_concave': existing,
+            'footprint_topic': 'footprint',
+            'footprint_padding': 0.05,
+        }}}))
         actions.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(launch_file)), launch_arguments={
                 'namespace': name,
                 'use_lifecycle': str(lifecycle).lower(),
                 'use_composition': str(composed).lower(),
-                'use_stamped_polygon': str(lifecycle or composed).lower(),
                 'container_name': '/shared_container' if existing else '',
-                'urdf': str(dual_arm_urdf if existing else urdf),
-                'enable_concave': str(existing).lower(),
-                'footprint_topic': 'footprint',
-                'footprint_padding': '0.05',
+                'params_file': str(params_file),
+            }.items()))
+    for name, composed in DEFAULT_MODES:
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(launch_file)), launch_arguments={
+                'namespace': name,
+                'use_lifecycle': 'false',
+                'use_composition': str(composed).lower(),
+                'container_name': '',
+                'use_sim_time': 'true',
+                # Includes share launch configurations, so restore the default explicitly.
+                'params_file': str(launch_file.parents[1] / 'config' / 'footprint.yaml'),
             }.items()))
     return LaunchDescription(actions + [launch_testing.actions.ReadyToTest()]), {
         'temporary': temporary,
@@ -145,6 +165,41 @@ class TestModes(unittest.TestCase):
             self.assertEqual(before, {name: counts[name] for name in clients})
             for client in clients.values():
                 transition(client, 2)  # Cleanup.
+        finally:
+            node.destroy_node()
+            rclpy.shutdown()
+
+    # The installed params file and the default relative topics must follow the namespace.
+    def test_default_params_in_namespace(self):
+        rclpy.init()
+        node = rclpy.create_node('default_params_observer')
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        messages = {}
+        clients = []
+        endpoints = []
+        try:
+            for name, _ in DEFAULT_MODES:
+                endpoints.append(node.create_subscription(
+                    Polygon, f'/{name}/dynamic_footprint',
+                    lambda msg, name=name: messages.update({name: msg}), 10))
+                publisher = node.create_publisher(String, f'/{name}/robot_description', latched)
+                publisher.publish(String(data=(
+                    "<robot name='test'><link name='base_link'><collision><geometry>"
+                    "<box size='2 1 1'/></geometry></collision></link></robot>")))
+                endpoints.append(publisher)
+                clients.append(node.create_client(
+                    GetParameters, f'/{name}/dynamic_footprint/get_parameters'))
+            deadline = time.monotonic() + 15
+            while len(messages) < len(DEFAULT_MODES) and time.monotonic() < deadline:
+                rclpy.spin_once(node, timeout_sec=0.02)
+            self.assertEqual(set(messages), {name for name, _ in DEFAULT_MODES})
+            for msg in messages.values():
+                self.assertAlmostEqual(max(p.x for p in msg.points), 1.0, places=6)
+            for client in clients:
+                self.assertTrue(client.wait_for_service(timeout_sec=5.0))
+                future = client.call_async(GetParameters.Request(names=['use_sim_time']))
+                rclpy.spin_until_future_complete(node, future, timeout_sec=5.0)
+                self.assertTrue(future.result().values[0].bool_value)
         finally:
             node.destroy_node()
             rclpy.shutdown()

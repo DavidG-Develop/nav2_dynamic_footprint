@@ -1,32 +1,20 @@
 """Launch a plain or lifecycle footprint node, standalone or composed."""
-from pathlib import Path
-
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import ComposableNodeContainer, LoadComposableNodes, Node
-from launch_ros.descriptions import ComposableNode, ParameterValue
+from launch_ros.descriptions import ComposableNode
+from launch_ros.substitutions import FindPackageShare
 
 
 def start(context):
     def argument(name):
         return LaunchConfiguration(name).perform(context)
 
-    urdf = argument('urdf')
-    description = Path(urdf).read_text() if urdf else ''
     use_lifecycle = argument('use_lifecycle') == 'true'
     namespace = argument('namespace')
-    parameters = [{
-        'robot_description': ParameterValue(description, value_type=str),
-        'robot_description_topic': argument('robot_description_topic'),
-        'base_frame': argument('base_frame'),
-        'footprint_topic': argument('footprint_topic'),
-        'use_sim_time': argument('use_sim_time') == 'true',
-        'use_stamped_polygon': argument('use_stamped_polygon') == 'true',
-        'enable_concave': argument('enable_concave') == 'true',
-        'primitive_segments': int(argument('primitive_segments')),
-        'footprint_padding': float(argument('footprint_padding')),
-    }]
+    parameters = [
+        argument('params_file'), {'use_sim_time': argument('use_sim_time') == 'true'}]
     if argument('use_composition') == 'false':
         executable = (
             'dynamic_footprint_lifecycle_node' if use_lifecycle else 'dynamic_footprint_node')
@@ -49,6 +37,8 @@ def start(context):
 
 
 def generate_launch_description():
+    default_params = PathJoinSubstitution(
+        [FindPackageShare('nav2_dynamic_footprint'), 'config', 'footprint.yaml'])
     return LaunchDescription([
         DeclareLaunchArgument('use_lifecycle', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('use_composition', default_value='false', choices=['true', 'false']),
@@ -58,13 +48,7 @@ def generate_launch_description():
         DeclareLaunchArgument('namespace', default_value=''),
         DeclareLaunchArgument('use_sim_time', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument(
-            'use_stamped_polygon', default_value='false', choices=['true', 'false']),
-        DeclareLaunchArgument('enable_concave', default_value='false', choices=['true', 'false']),
-        DeclareLaunchArgument('urdf', default_value=''),
-        DeclareLaunchArgument('robot_description_topic', default_value='robot_description'),
-        DeclareLaunchArgument('base_frame', default_value='base_link'),
-        DeclareLaunchArgument('footprint_topic', default_value='/dynamic_footprint'),
-        DeclareLaunchArgument('primitive_segments', default_value='16'),
-        DeclareLaunchArgument('footprint_padding', default_value='0.0'),
+            'params_file', default_value=default_params,
+            description='YAML file with all footprint node parameters.'),
         OpaqueFunction(function=start),
     ])

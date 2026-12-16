@@ -120,7 +120,7 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
   this->template declare_parameter<std::string>("robot_description", "", startup);
   this->template declare_parameter<std::string>(
     "robot_description_topic", "robot_description", startup);
-  this->template declare_parameter<std::string>("footprint_topic", "/dynamic_footprint", startup);
+  this->template declare_parameter<std::string>("footprint_topic", "dynamic_footprint", startup);
   this->template declare_parameter<bool>("use_stamped_polygon", false, startup);
   const auto segments = this->template declare_parameter<int64_t>(
     "primitive_segments", 16, startup);

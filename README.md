@@ -35,10 +35,17 @@ topic and TF:
 ros2 launch nav2_dynamic_footprint dynamic_footprint.launch.py
 ```
 
-Alternatively, add `urdf:=/absolute/path/to/robot.urdf` to load a file. An explicit
-`robot_description` parameter takes precedence over the topic. Use
-`robot_description_topic:=/robot/robot_description` for a namespaced publisher.
-Topic updates reload the geometry; URDF files are read once at launch.
+Node parameters come from [config/footprint.yaml](config/footprint.yaml). To change
+them, copy the file and pass it at launch:
+
+```bash
+ros2 launch nav2_dynamic_footprint dynamic_footprint.launch.py \
+  params_file:=/absolute/path/to/footprint.yaml
+```
+
+Set `robot_description_topic` for a publisher in another namespace. Topic updates
+reload the geometry. A nonempty `robot_description` parameter (URDF XML) takes
+precedence over the topic.
 
 Component: `nav2_dynamic_footprint::DynamicFootprint` (`rclcpp::NodeOptions`).
 Standalone: `dynamic_footprint_node`. Output: `geometry_msgs/msg/Polygon` in
@@ -60,7 +67,6 @@ footprint_padding | 0.0 m
 You can change `enable_concave`, `publish_rate`, `max_transform_age`, and
 `footprint_padding` at runtime. Frame, topic, message type, and description-source
 parameters are read-only.
-See [example configuration](config/footprint.yaml).
 
 ```bash
 ros2 param set /dynamic_footprint publish_rate 20.0
@@ -70,7 +76,7 @@ ros2 param set /dynamic_footprint footprint_padding 0.05
 The public `convex_hull(std::vector<Point>)` API returns a counterclockwise hull
 and rejects non-finite or degenerate input.
 
-The footprint is convex by default. Launch with `enable_concave:=true` to preserve
+The footprint is convex by default. Set `enable_concave: true` to preserve
 gaps between arms. The node merges the padded convex hulls of individual URDF
 collision elements, fills holes, and falls back to one convex hull if the result
 is disconnected or invalid.
@@ -97,14 +103,14 @@ startup waiting, persistent failures, publishing interruptions, and recovery.
 
 `footprint_padding` offsets each hull edge outward in metres, with conservative
 mitered corners. It must be finite and nonnegative; zero preserves the original hull.
-Also available as a launch argument: `footprint_padding:=0.05`. Set both Nav2
+Set both Nav2
 costmaps' `footprint_padding: 0.0` when this node supplies the margin; otherwise
 Nav2 adds its own padding on top.
 
 ## Nav2 integration
 
-By default the output is `Polygon`. Set `use_stamped_polygon:=true` at launch
-(or the node parameter at startup) to publish `PolygonStamped` on the same topic.
+By default the output is `Polygon`. Set `use_stamped_polygon: true` in the
+params file to publish `PolygonStamped` on the same topic.
 Its header contains `base_frame` and the common TF time used for the geometry
 (current ROS time for entirely static geometry). On Lyrical/Rolling, also set
 `subscribe_to_stamped_footprint: true` in both Nav2 costmaps. Keep the default
@@ -124,7 +130,8 @@ remappings=[
 Set both costmaps' `robot_base_frame` to this node's `base_frame` (default
 `base_link`). Their `global_frame` can differ (`odom` locally, `map` globally);
 Nav2 transforms the shared footprint using TF. Adjust the remapping paths if
-Nav2 runs under a namespace.
+Nav2 runs under a namespace. The default topic is relative: with `namespace:=robot`
+it is `/robot/dynamic_footprint`.
 
 ### Launch modes
 
