@@ -228,6 +228,83 @@ TEST_F(Transforms, ConcaveOutlineFollowsMovingLinksAndRecoversFromFallback)
   EXPECT_TRUE(wait_until([&has_gap]() {return !has_gap();}));
 }
 
+class ConcavePadding : public Transforms
+{
+protected:
+  void SetUp() override
+  {
+    Transforms::SetUp();
+    set_parameter("enable_concave", true);
+  }
+
+  template<typename T>
+  void set_parameter(const std::string & name, const T & value)
+  {
+    ASSERT_TRUE(footprint_node->set_parameter(rclcpp::Parameter(name, value)).successful);
+  }
+
+  void send_arms(double x)
+  {
+    const auto stamp = test_node->now();
+    auto left = make_transform("left", x, stamp);
+    auto right = make_transform("right", x, stamp);
+    left.transform.translation.y = 0.75;
+    right.transform.translation.y = -0.75;
+    tf_broadcaster.sendTransform({left, right});
+  }
+
+  // Check the padded base, the open gap between the arms, and the padded arm tips.
+  bool wait_for_outline(double x, double padding)
+  {
+    return wait_until(
+      [this, x, padding]() {
+        if (footprints.empty()) {
+          return false;
+        }
+        const auto & points = footprints.back()->polygon.points;
+        const auto has_corner = [&points](double corner_x, double corner_y) {
+          return std::any_of(
+            points.begin(), points.end(), [&](const auto & p) {
+              return std::hypot(p.x - corner_x, p.y - corner_y) < 1e-6;
+            });
+        };
+        const double tip = x + 0.5 + padding;
+        for (const double side : {-1.0, 1.0}) {
+          if (!has_corner(-0.5 - padding, side * (0.5 + padding)) ||
+          !has_corner(0.5 + padding, side * (0.25 - padding)) ||
+          !has_corner(tip, side * (0.25 - padding)) ||
+          !has_corner(tip, side * (1.25 + padding)))
+          {
+            return false;
+          }
+        }
+        return true;
+      });
+  }
+};
+
+// Padding must surround the base and both arms while the arms move.
+TEST_F(ConcavePadding, FollowsMovingLinks)
+{
+  set_parameter("footprint_padding", 0.05);
+  for (const double x : {0.75, 0.9, 0.6}) {
+    SCOPED_TRACE(::testing::Message() << "x=" << x);
+    send_arms(x);
+    EXPECT_TRUE(wait_for_outline(x, 0.05));
+  }
+}
+
+// Runtime changes must update the cached base and the arms without accumulating.
+TEST_F(ConcavePadding, AppliesRuntimeChanges)
+{
+  send_arms(0.75);
+  for (const double padding : {0.0, 0.05, 0.1, 0.0}) {
+    SCOPED_TRACE(::testing::Message() << "padding=" << padding);
+    set_parameter("footprint_padding", padding);
+    EXPECT_TRUE(wait_for_outline(0.75, padding));
+  }
+}
+
 class FixedTransforms : public Transforms
 {
 protected:
