@@ -121,7 +121,7 @@ FootprintNode<NodeT>::FootprintNode(const rclcpp::NodeOptions & options)
   this->template declare_parameter<std::string>(
     "robot_description_topic", "robot_description", startup);
   this->template declare_parameter<std::string>("footprint_topic", "dynamic_footprint", startup);
-  this->template declare_parameter<bool>("use_stamped_polygon", false, startup);
+  this->template declare_parameter<bool>("publish_stamped_footprint", false, startup);
   const auto segments = this->template declare_parameter<int64_t>(
     "primitive_segments", 16, startup);
   if (segments < 3 || segments > 1024) {
@@ -206,7 +206,7 @@ void FootprintNode<NodeT>::configure_runtime()
   const auto description_topic = this->get_parameter("robot_description_topic").as_string();
   const auto topic = this->get_parameter("footprint_topic").as_string();
   enable_concave_ = this->get_parameter("enable_concave").as_bool();
-  use_stamped_polygon_ = this->get_parameter("use_stamped_polygon").as_bool();
+  publish_stamped_footprint_ = this->get_parameter("publish_stamped_footprint").as_bool();
   publish_rate_ = this->get_parameter("publish_rate").as_double();
   transform_tolerance_ = this->get_parameter("transform_tolerance").as_double();
   footprint_padding_ = this->get_parameter("footprint_padding").as_double();
@@ -216,7 +216,7 @@ void FootprintNode<NodeT>::configure_runtime()
   }
   buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
   listener_ = std::make_unique<tf2_ros::TransformListener>(*buffer_, this, false);
-  if (use_stamped_polygon_) {
+  if (publish_stamped_footprint_) {
     stamped_publisher_ = this->template create_publisher<geometry_msgs::msg::PolygonStamped>(
       topic, rclcpp::QoS(1));
   } else {
@@ -509,7 +509,7 @@ void FootprintNode<NodeT>::update()
       }
       polygon.points.push_back(p);
     }
-    if (use_stamped_polygon_) {
+    if (publish_stamped_footprint_) {
       auto message = std::make_unique<geometry_msgs::msg::PolygonStamped>();
       message->header.frame_id = base_frame_;
       message->header.stamp = query;

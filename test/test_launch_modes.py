@@ -52,7 +52,7 @@ def generate_test_description():
         params_file.write_text(json.dumps({'/**': {'ros__parameters': {
             'robot_description':
                 f"<robot name='test'><link name='base_link'>{collisions}</link></robot>",
-            'use_stamped_polygon': lifecycle or composed,
+            'publish_stamped_footprint': lifecycle or composed,
             'enable_concave': existing,
             'footprint_topic': 'footprint',
             'footprint_padding': 0.05,

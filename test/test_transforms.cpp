@@ -41,7 +41,7 @@ protected:
   {
     rclcpp::NodeOptions options;
     options.append_parameter_override("robot_description", urdf);
-    options.append_parameter_override("use_stamped_polygon", true);
+    options.append_parameter_override("publish_stamped_footprint", true);
     options.append_parameter_override("transform_tolerance", 30.0);
     options.append_parameter_override("publish_rate", 20.0);
     footprint_node = std::make_shared<nav2_dynamic_footprint::DynamicFootprint>(options);

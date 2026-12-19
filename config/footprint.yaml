@@ -8,7 +8,7 @@
     # Relative topics follow the node namespace.
     footprint_topic: dynamic_footprint
     # Enable PolygonStamped; configure Nav2 to accept stamped footprints.
-    use_stamped_polygon: false
+    publish_stamped_footprint: false
     # Sides of circumscribed sphere and cylinder outlines (3–1024, startup only).
     primitive_segments: 16
     # Runtime tuning; other package parameters above are read-only.

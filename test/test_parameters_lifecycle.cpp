@@ -73,7 +73,7 @@ TEST_F(ParametersLifecycle, RejectedAtomicUpdatesHaveNoSideEffects)
     rclcpp::Parameter("footprint_topic", "/other"),
     rclcpp::Parameter("robot_description_topic", "/other"),
     rclcpp::Parameter("robot_description", "other"),
-    rclcpp::Parameter("use_stamped_polygon", true)})
+    rclcpp::Parameter("publish_stamped_footprint", true)})
   {
     EXPECT_FALSE(node->set_parameters_atomically({parameter}).successful);
   }
@@ -103,7 +103,7 @@ TEST_F(ParametersLifecycle, PaddingUpdatesBothMessageTypesWithoutAccumulation)
     auto config = options();
     const std::string topic = stamped ? "/padding_stamped" : "/padding_plain";
     config.append_parameter_override("footprint_topic", topic);
-    config.append_parameter_override("use_stamped_polygon", stamped);
+    config.append_parameter_override("publish_stamped_footprint", stamped);
     config.append_parameter_override("footprint_padding", 0.05);
     auto node = std::make_shared<DynamicFootprint>(config);
     auto observer = std::make_shared<rclcpp::Node>("padding_observer");
@@ -366,7 +366,7 @@ TEST_F(ParametersLifecycle, TransformToleranceChangesAffectPublication)
       "<joint name='test_joint' type='fixed'><parent link='base_link'/>"
       "<child link='threshold_link'/></joint></robot>"));
   config.append_parameter_override("transform_tolerance", 0.1);
-  config.append_parameter_override("use_stamped_polygon", true);
+  config.append_parameter_override("publish_stamped_footprint", true);
   auto node = std::make_shared<DynamicFootprint>(config);
   auto source = std::make_shared<rclcpp::Node>("age_test_source");
   tf2_ros::TransformBroadcaster broadcaster(*source);

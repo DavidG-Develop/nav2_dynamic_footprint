@@ -43,10 +43,6 @@ ros2 launch nav2_dynamic_footprint dynamic_footprint.launch.py \
   params_file:=/absolute/path/to/footprint.yaml
 ```
 
-**Upgrading:** `max_transform_age` is now `transform_tolerance`. The launch arguments
-for individual node parameters and `urdf` were removed; use `params_file` instead.
-ROS 2 silently ignores the old names, so an old `footprint_padding:=0.05` adds no padding.
-
 Set `robot_description_topic` for a publisher in another namespace. Topic updates
 reload the geometry. A nonempty `robot_description` parameter (URDF XML) takes
 precedence over the topic.
@@ -61,7 +57,7 @@ robot_description | Empty (subscribe to topic)
 robot_description_topic | robot_description
 base_frame | base_link
 footprint_topic | dynamic_footprint
-use_stamped_polygon | false
+publish_stamped_footprint | false
 primitive_segments | 16
 enable_concave | false
 publish_rate | 10.0 Hz (1–1000)
@@ -113,8 +109,9 @@ Nav2 adds its own padding on top.
 
 ## Nav2 integration
 
-By default the output is `Polygon`. Set `use_stamped_polygon: true` in the
-params file to publish `PolygonStamped` on the same topic.
+By default the output is `Polygon`. Set `publish_stamped_footprint: true` in the
+params file to publish `PolygonStamped` on the same topic. It mirrors the costmap's
+`subscribe_to_stamped_footprint`; set both to the same value.
 Its header contains `base_frame` and the common TF time used for the geometry
 (current ROS time for entirely static geometry). On Lyrical/Rolling, also set
 `subscribe_to_stamped_footprint: true` in both Nav2 costmaps. Keep the default

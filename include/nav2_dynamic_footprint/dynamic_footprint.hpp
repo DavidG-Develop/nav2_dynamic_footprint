@@ -69,7 +69,7 @@ private:
   std::chrono::steady_clock::time_point next_warning_;
   bool enable_concave_{false};
   bool using_convex_fallback_{false};
-  bool use_stamped_polygon_{false};
+  bool publish_stamped_footprint_{false};
   std::string base_frame_;
   double publish_rate_{10.0};
   double transform_tolerance_{0.5};
