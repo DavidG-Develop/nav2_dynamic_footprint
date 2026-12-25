@@ -5,13 +5,23 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 #include "libqhull_r/qhull_ra.h"
 
 namespace nav2_dynamic_footprint
 {
-std::vector<MeshVertex> reduce_mesh_vertices(std::vector<MeshVertex> vertices)
+std::vector<MeshVertex> reduce_mesh_vertices(
+  std::vector<MeshVertex> vertices,
+  std::string * warning)
 {
+  const auto keep_all = [&](const std::string & reason) {
+      if (warning) {
+        *warning = reason;
+      }
+      return std::move(vertices);
+    };
   std::vector<double> coordinates;
   coordinates.reserve(vertices.size() * 3);
   for (const auto & vertex : vertices) {
@@ -22,15 +32,16 @@ std::vector<MeshVertex> reduce_mesh_vertices(std::vector<MeshVertex> vertices)
       coordinates.push_back(coordinate);
     }
   }
-  if (vertices.size() <= 4 || vertices.size() > static_cast<size_t>(
-      std::numeric_limits<int>::max()))
-  {
+  if (vertices.size() <= 4) {
     return vertices;
+  }
+  if (vertices.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    return keep_all("too many vertices for Qhull");
   }
   const auto close_file = [](FILE * file) {std::fclose(file);};
   std::unique_ptr<FILE, decltype(close_file)> diagnostics(std::tmpfile(), close_file);
   if (!diagnostics) {
-    return vertices;
+    return keep_all("cannot open a temporary file for Qhull");
   }
   struct Hull
   {
@@ -46,11 +57,14 @@ std::vector<MeshVertex> reduce_mesh_vertices(std::vector<MeshVertex> vertices)
   // Qc retains near-facet points that floating-point facet merging could otherwise omit.
   // Do not use QJ: joggling changes geometry. Flat/linear meshes instead fall back intact.
   char options[] = "qhull Qc";
-  if (qh_new_qhull(
-      &hull.state, 3, static_cast<int>(vertices.size()), coordinates.data(), false,
-      options, nullptr, diagnostics.get()) != qh_ERRnone)
-  {
-    return vertices;
+  const int error = qh_new_qhull(
+    &hull.state, 3, static_cast<int>(vertices.size()), coordinates.data(), false,
+    options, nullptr, diagnostics.get());
+  if (error == qh_ERRsingular) {
+    return vertices;  // Flat or linear mesh, nothing went wrong.
+  }
+  if (error != qh_ERRnone) {
+    return keep_all("Qhull failed with error " + std::to_string(error));
   }
   std::vector<bool> keep(vertices.size(), false);
   for (auto * vertex = hull.state.vertex_list; vertex && vertex->next; vertex = vertex->next) {

@@ -25,7 +25,7 @@ namespace nav2_dynamic_footprint
 {
 namespace
 {
-std::vector<MeshVertex> load_mesh_vertices(const urdf::Mesh & mesh)
+std::vector<MeshVertex> load_mesh_vertices(const urdf::Mesh & mesh, const rclcpp::Logger & logger)
 {
   std::unique_ptr<shapes::Mesh> shape(shapes::createMeshFromResource(
       mesh.filename, Eigen::Vector3d(mesh.scale.x, mesh.scale.y, mesh.scale.z)));
@@ -38,7 +38,14 @@ std::vector<MeshVertex> load_mesh_vertices(const urdf::Mesh & mesh)
     vertices.push_back(
       {shape->vertices[3 * i], shape->vertices[3 * i + 1], shape->vertices[3 * i + 2]});
   }
-  return reduce_mesh_vertices(std::move(vertices));
+  std::string warning;
+  vertices = reduce_mesh_vertices(std::move(vertices), &warning);
+  if (!warning.empty()) {
+    RCLCPP_WARN(
+      logger, "Using all %zu vertices of collision mesh %s, which costs more CPU: %s",
+      vertices.size(), mesh.filename.c_str(), warning.c_str());
+  }
+  return vertices;
 }
 
 // Bound the link-local vertices after mesh scaling and collision origin transforms.
@@ -321,7 +328,7 @@ void FootprintNode<NodeT>::load_description(const std::string & description)
         const MeshKey key{mesh->filename, scale.x, scale.y, scale.z};
         auto [it, inserted] = mesh_cache.try_emplace(key);
         if (inserted) {
-          it->second = load_mesh_vertices(*mesh);
+          it->second = load_mesh_vertices(*mesh, this->get_logger());
         }
         const auto & reduced = it->second;
         output.vertices.reserve(output.vertices.size() + reduced.size());

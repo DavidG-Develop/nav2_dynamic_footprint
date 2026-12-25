@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
+#include <sys/resource.h>
 
 #include <cmath>
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <string>
 
 #include "nav2_dynamic_footprint/geometry.hpp"
 #include "nav2_dynamic_footprint/mesh_geometry.hpp"
@@ -88,7 +90,11 @@ TEST(MeshGeometry, DegenerateMeshesFallBackWithoutLosingVertices)
     {{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {3, 3, 3}, {4, 4, 4}},
     std::vector<MeshVertex>(10, {1, 2, 3})})
   {
-    EXPECT_EQ(reduce_mesh_vertices(vertices), vertices);
+    std::string warning;
+    EXPECT_EQ(reduce_mesh_vertices(vertices, &warning), vertices);
+    // Flat meshes are valid; only a mesh collapsed to one point is suspicious.
+    const bool collapsed = vertices.size() == 10;
+    EXPECT_EQ(warning.empty(), !collapsed) << warning;
   }
 }
 
@@ -103,4 +109,19 @@ TEST(MeshGeometry, NonFiniteCoordinatesAreRejected)
     vertices.back()[2] = coordinate;
     EXPECT_THROW(reduce_mesh_vertices(vertices), std::invalid_argument);
   }
+}
+
+// Without a temporary file the mesh must stay usable and the caller must learn why.
+TEST(MeshGeometry, ReductionWarnsWithoutTemporaryFile)
+{
+  const auto original = dense_box();
+  rlimit limit;
+  ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &limit), 0);
+  const rlimit no_new_files{0, limit.rlim_max};
+  ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &no_new_files), 0);
+  std::string warning;
+  const auto vertices = reduce_mesh_vertices(original, &warning);
+  ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &limit), 0);
+  EXPECT_EQ(vertices, original);
+  EXPECT_NE(warning.find("temporary file"), std::string::npos) << warning;
 }
