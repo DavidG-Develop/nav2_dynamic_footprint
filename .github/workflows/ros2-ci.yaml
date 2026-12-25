@@ -57,6 +57,11 @@ jobs:
             rosdep init
           fi
           rosdep update --rosdistro ${{ matrix.ros_distro }}
+      # Rolling has no stable ABI: new packages do not link against the image's older rclcpp.
+      # Plain upgrade holds back tf2_kdl, whose split into tf2_kdl_py fails to unpack.
+      - name: Upgrade the Rolling image
+        if: matrix.ros_distro == 'rolling'
+        run: DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
       - name: Build Rolling Nav2 dependencies
         if: matrix.ros_distro == 'rolling'
         run: |
